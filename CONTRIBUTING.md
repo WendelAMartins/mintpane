@@ -7,7 +7,7 @@
 Nada entra direto no ramo `main`: toda alteração entra por *pull request* e precisa da aprovação do dono do projeto.
 
 ## Regras do código
-- Sem `sudo` dentro dos scripts de usuário (`instalar.sh`, `restaurar.sh`, `winapps/instalar-winapps.sh`, `winapps/remover-winapps.sh`, `otimizar/otimizar-usuario.sh`, `laser/*`). O que precisa de administrador fica separado e bem visível (`winapps/preparar-programas.sh`, `otimizar/otimizar-sistema.sh`, `sistema/instalar-sistema.sh`, `sistema/desfazer-sistema.sh`).
+- Sem `sudo` dentro dos scripts de usuário (`instalar.sh`, `restaurar.sh`, `winapps/instalar-winapps.sh`, `winapps/remover-winapps.sh`, `otimizar/otimizar-usuario.sh`). O que precisa de administrador fica separado e bem visível (`winapps/preparar-programas.sh`, `otimizar/otimizar-sistema.sh`, `sistema/instalar-sistema.sh`, `sistema/desfazer-sistema.sh`).
 - Nunca `shell=True` nem texto de arquivo dentro de comando de shell.
 - Nada residente em memória sem motivo forte: o alvo é computador fraco (por exemplo, `win11-abrir-programa` delega a limpeza final para `finalizar.sh`).
 - Tudo o que um instalador ou script de otimização muda precisa poder ser desfeito (`restaurar.sh`, `winapps/remover-winapps.sh`, `--desfazer`).

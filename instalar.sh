@@ -4,11 +4,10 @@ set -euo pipefail
 # Instalador publico do pacote "MintPane" (Linux Mint 22 XFCE).
 # Roda SOMENTE dentro de ~ (sem sudo) e e idempotente.
 #
-# Uso: ./instalar.sh [--sim] [--teste] [--com-laser] [--com-winapps] [--sem-menu]
+# Uso: ./instalar.sh [--sim] [--teste] [--com-winapps] [--sem-menu]
 
 ASSUMIR_SIM=0
 MODO_TESTE=0
-COM_LASER=0
 COM_WINAPPS=0
 SEM_MENU=0
 
@@ -19,9 +18,6 @@ for arg in "$@"; do
             ;;
         --teste)
             MODO_TESTE=1
-            ;;
-        --com-laser)
-            COM_LASER=1
             ;;
         --com-winapps)
             COM_WINAPPS=1
@@ -36,7 +32,6 @@ Uso: ./instalar.sh [opcoes]
 Opcoes:
   --sim           Pula a pergunta de confirmacao.
   --teste         So verifica o ambiente e mostra o que mudaria (nao altera nada).
-  --com-laser     Instala tambem o modulo opcional do chat de IA do Rayforge (se existir).
   --com-winapps   Instala tambem o modulo opcional de programas Windows (se existir).
   --sem-menu      Nao troca o menu do painel nem os atalhos Super_L/<Super>s.
   -h, --help      Mostra esta ajuda.
@@ -190,13 +185,6 @@ echo "  - Area de trabalho: confianca nos atalhos conhecidos e tamanho da fonte"
 if [[ "$SEM_MENU" -eq 1 ]]; then
     echo "  - Opcao --sem-menu: mantem o menu atual do painel e atalhos Super_L/<Super>s"
 fi
-if [[ "$COM_LASER" -eq 1 ]]; then
-    if [[ -f "$SCRIPT_DIR/laser/instalar-laser.sh" ]]; then
-        echo "  - Modulo opcional --com-laser: executa laser/instalar-laser.sh"
-    else
-        echo "  - Modulo opcional --com-laser: laser/instalar-laser.sh nao encontrado (sera ignorado)"
-    fi
-fi
 if [[ "$COM_WINAPPS" -eq 1 ]]; then
     if [[ -f "$SCRIPT_DIR/winapps/instalar-winapps.sh" ]]; then
         echo "  - Modulo opcional --com-winapps: executa winapps/instalar-winapps.sh"
@@ -307,9 +295,6 @@ fazer_backup_original() {
     for srv in "${DBUS_SERVICOS[@]}"; do
         salvar_item_backup ".local/share/dbus-1/services/$srv"
     done
-    if [[ "$COM_LASER" -eq 1 ]]; then
-        salvar_item_backup ".local/share/dbus-1/services/br.win11.LaserIA.service"
-    fi
     salvar_item_backup ".local/share/xfce4/helpers/win11-explorer.desktop"
 
     # GTK CSS, terminal, tema, .hidden
@@ -394,20 +379,6 @@ fi
 bash "$SCRIPT_DIR/aplicar.sh" "${APLICAR_ARGS[@]}"
 
 # --- 4. Modulos opcionais ---
-if [[ "$COM_LASER" -eq 1 ]]; then
-    if [[ -f "$SCRIPT_DIR/laser/instalar-laser.sh" ]]; then
-        echo ""
-        echo "Instalando modulo opcional: laser (chat de IA do Rayforge)..."
-        bash "$SCRIPT_DIR/laser/instalar-laser.sh"
-        registrar_manifesto \
-            ".local/bin/win11-laser-ia" \
-            ".local/share/dbus-1/services/br.win11.LaserIA.service"
-    else
-        echo ""
-        echo "Aviso: --com-laser solicitado, mas $SCRIPT_DIR/laser/instalar-laser.sh nao existe."
-    fi
-fi
-
 if [[ "$COM_WINAPPS" -eq 1 ]]; then
     if [[ -f "$SCRIPT_DIR/winapps/instalar-winapps.sh" ]]; then
         echo ""

@@ -17,7 +17,6 @@ Nenhuma fonte proprietária é incluída ou redistribuída neste repositório.
 
 - [Win11-icon-theme](https://github.com/yeyushengfan258/Win11-icon-theme), de `yeyushengfan258` (GPL-3.0), baseado no Yaru.
 - [Wine](https://www.winehq.org/), `icoutils` e `python3-fonttools`, instalados diretamente dos repositórios já configurados no sistema por `winapps/preparar-programas.sh`.
-- [Rayforge](https://rayforge.org/), usado apenas pelo módulo opcional `laser/`.
 
 ## Aviso
 

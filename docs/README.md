@@ -42,4 +42,3 @@ Scripts reversíveis voltados a computadores com pouca RAM e CPU fraca.
 ## Outros módulos opcionais
 
 - `sistema/` — `sudo bash sistema/instalar-sistema.sh` e `sudo bash sistema/desfazer-sistema.sh` (Plymouth e Slick Greeter, sem mexer no GRUB).
-- `laser/` — `bash laser/instalar-laser.sh` e `bash laser/remover-laser.sh` (chat de IA do Rayforge via D-Bus `br.win11.LaserIA`).
