@@ -32,7 +32,7 @@ done
 if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "$XDG_RUNTIME_DIR" ]; then
     pid_file="$XDG_RUNTIME_DIR/win11-start.residente"
 else
-    pid_file="/tmp/win11-start-$(id -u).residente"
+    pid_file="$HOME/.cache/win11-start/win11-start.residente"
 fi
 
 if [ "$want_resident" -eq 1 ] && [ -r "$pid_file" ]; then

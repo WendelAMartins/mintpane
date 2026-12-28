@@ -240,7 +240,7 @@ bash otimizar/otimizar-usuario.sh --desfazer
 
 ```bash
 # Se instalou as telas de login/inicialização
-sudo bash sistema/desfazer-sistema.sh
+sudo bash /var/backups/win11-visual/desfazer-sistema.sh
 
 # Se instalou o chat de IA do Rayforge
 bash laser/remover-laser.sh

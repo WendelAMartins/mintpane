@@ -38,6 +38,9 @@ _NOISE_NON_EXE_MENU_RE = re.compile(
     re.IGNORECASE,
 )
 _ICO_PNG_RES_RE = re.compile(r"_(\d+)x(\d+)x(\d+)\.png$", re.IGNORECASE)
+_WINE_CMDS = {
+    d + n for d in ("", "/usr/bin/") for n in ("wine", "wine-stable", "wine64", "wine64-stable")
+}
 _WINEPREFIX_RE = re.compile(r'WINEPREFIX=(?:"([^"]+)"|\'([^\']+)\'|(\S+))')
 
 
@@ -236,6 +239,41 @@ def _is_our_wine_desktop(sec):
     return _matches_our_prefix(exec_line)
 
 
+def _pode_confiar(cp):
+    """
+    So e confiavel o atalho que o Wine escreveria: env WINEPREFIX=<o nosso> wine
+    <programa ja instalado no prefixo>. Conter esse texto no meio do comando nao basta.
+    """
+    if cp.sections() != ["Desktop Entry"]:
+        return False
+    sec = cp["Desktop Entry"]
+    if sec.get("Type", "") != "Application":
+        return False
+    tokens = _split_exec_tokens(sec.get("Exec", ""))
+    if len(tokens) < 4 or tokens[0] not in ("env", "/usr/bin/env"):
+        return False
+    if tokens[1] != "WINEPREFIX=" + PREFIXO:
+        return False
+    if tokens[2] not in _WINE_CMDS:
+        return False
+    resto = tokens[3:]
+    if resto[0].replace("\\", "/").rsplit("/", 1)[-1].lower() in ("start", "start.exe"):
+        resto = resto[1:]
+        if resto and resto[0].lower() == "/unix":
+            resto = resto[1:]
+    if not resto or not resto[0].lower().endswith((".exe", ".lnk")):
+        return False
+    alvo = _resolve_win_exe_path(resto[0])
+    if not alvo:
+        return False
+    alvo = os.path.realpath(alvo)
+    unidade_c = os.path.join(os.path.realpath(PREFIXO), "drive_c")
+    if not alvo.startswith(unidade_c + os.sep):
+        return False
+    # cmd.exe, msiexec.exe etc. executariam o que vier nos argumentos
+    return not alvo.lower().startswith(os.path.join(unidade_c, "windows").lower() + os.sep)
+
+
 def _mark_trusted_xfce(desktop_path):
     """Marca .desktop como confiavel no XFCE via gio set metadata::xfce-exe-checksum."""
     if not shutil.which("gio"):
@@ -332,9 +370,9 @@ def _adjust_one_desktop(path, is_desktop_dir, seen_desktop_names, managed_before
     # Se o .desktop estiver na pasta wine e nao tiver caminho de prefixo, preservar Exec
     _rewrite_desktop(path, updates)
 
-    # Garantir permissao de execucao e marcar confiavel SO se for do nosso WINEPREFIX
+    # Permissao de execucao e confianca SO para programa instalado no nosso prefixo
     abs_p = os.path.abspath(path)
-    if is_desktop_dir:
+    if is_desktop_dir and not os.path.islink(path) and _pode_confiar(cp):
         try:
             mode = os.stat(abs_p).st_mode
             os.chmod(abs_p, mode | 0o111)

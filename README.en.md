@@ -240,7 +240,7 @@ bash otimizar/otimizar-usuario.sh --desfazer
 
 ```bash
 # If you installed the boot/login screens
-sudo bash sistema/desfazer-sistema.sh
+sudo bash /var/backups/win11-visual/desfazer-sistema.sh
 
 # If you installed the Rayforge AI chat
 bash laser/remover-laser.sh

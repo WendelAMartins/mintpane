@@ -18,6 +18,13 @@ if [[ -z "${BACKUP_DIR}" || ! -d "${BACKUP_DIR}" ]]; then
     exit 1
 fi
 
+# So backups feitos pelo instalador, na pasta que so o administrador altera
+BACKUP_DIR="$(realpath -e -- "${BACKUP_DIR}")"
+if [[ "${BACKUP_DIR}" != "${BACKUP_ROOT}/"* || "$(stat -c %u "${BACKUP_DIR}")" != 0 ]]; then
+    echo "Erro: o backup precisa estar em ${BACKUP_ROOT}." >&2
+    exit 1
+fi
+
 if [[ ! -f "${BACKUP_DIR}/completo" ]]; then
     echo "Erro: backup incompleto (marcador 'completo' ausente): ${BACKUP_DIR}" >&2
     exit 1
@@ -36,10 +43,13 @@ OLD_PLYMOUTH_STATUS=""
 while IFS=: read -r tag state path; do
     case "${tag}" in
         GREETER|PLYMOUTH_DIR|THEME_DIR|ICONS_DIR|WALLPAPER_DIR)
-            if [[ -z "${path}" || "${path}" != /* ]]; then
-                echo "Aviso: caminho invalido no manifesto, ignorando: '${path}'" >&2
-                continue
-            fi
+            case "${path}" in
+                /etc/lightdm/slick-greeter.conf|/usr/share/plymouth/themes/win11|/usr/share/themes/Win11-Light|/usr/share/icons/Win11|/usr/share/backgrounds/win11) ;;
+                *)
+                    echo "Aviso: caminho inesperado no manifesto, ignorando: '${path}'" >&2
+                    continue
+                    ;;
+            esac
             if [[ "${state}" == "EXISTS" ]]; then
                 SRC="${BACKUP_DIR}/files${path}"
                 if [[ ! -e "${SRC}" && ! -L "${SRC}" ]]; then

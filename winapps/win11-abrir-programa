@@ -7,6 +7,8 @@ preparacao assincrona do prefixo Wine e registro de erros em ~/.cache/win11-prog
 
 Nunca usa shell=True.
 """
+import hashlib
+import json
 import os
 import re
 import shutil
@@ -31,6 +33,8 @@ CACHE_DIR = os.path.expanduser("~/.cache/win11-programas")
 PREPARE_SCRIPT = os.path.join(SCRIPT_DIR, "preparar-prefixo.sh")
 FINALIZE_SCRIPT = os.path.join(SCRIPT_DIR, "finalizar.sh")
 ATALHOS_SCRIPT = os.path.join(SCRIPT_DIR, "atalhos.py")
+APROVADOS_ARQ = os.path.join(BASE_DIR, "aprovados.json")
+MAX_BYTES_LEMBRAR = 300 * 1024 * 1024
 MAX_LOGS = 5
 MAX_LOG_BYTES = 1024 * 1024  # 1 MB
 
@@ -177,19 +181,66 @@ def _get_downloads_dir():
     return os.path.realpath(fallback) if os.path.isdir(fallback) else ""
 
 
-def _needs_confirm(path, ftype):
-    if _is_inside_prefix(path):
+def _impressao(path):
+    """SHA-256 do conteudo; vazio se nao der para ler ou se for grande demais."""
+    try:
+        if os.path.getsize(path) > MAX_BYTES_LEMBRAR:
+            return ""
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            for bloco in iter(lambda: f.read(1024 * 1024), b""):
+                h.update(bloco)
+        return h.hexdigest()
+    except OSError:
+        return ""
+
+
+def _ler_aprovados():
+    try:
+        with open(APROVADOS_ARQ, encoding="utf-8") as f:
+            dados = json.load(f)
+        return dados if isinstance(dados, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _lembrar_aprovado(path):
+    soma = _impressao(path)
+    if not soma:
+        return
+    dados = _ler_aprovados()
+    dados.pop(os.path.realpath(path), None)
+    dados[os.path.realpath(path)] = soma
+    dados = dict(list(dados.items())[-200:])
+    try:
+        os.makedirs(BASE_DIR, exist_ok=True)
+        tmp = f"{APROVADOS_ARQ}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(dados, f, ensure_ascii=False)
+        os.replace(tmp, APROVADOS_ARQ)
+    except OSError:
+        pass
+
+
+def _pode_lembrar(path, ftype):
+    """Programa comum fora de Downloads: pergunta uma vez, enquanto nao mudar."""
+    if ftype != "pe" or _INSTALLER_NAME_RE.search(os.path.basename(path)):
         return False
-    if ftype in ("msi", "appimage", "flatpakref"):
-        return True
     dl_dir = _get_downloads_dir()
-    if dl_dir:
-        real_p = os.path.realpath(path)
-        if real_p == dl_dir or real_p.startswith(dl_dir + os.sep):
-            return True
-    if _INSTALLER_NAME_RE.search(os.path.basename(path)):
-        return True
-    return False
+    return not (dl_dir and os.path.realpath(path).startswith(dl_dir + os.sep))
+
+
+def _needs_confirm(path, ftype):
+    # Ja instalado: dentro do prefixo de verdade (sem atalhos que levem para fora)
+    real_p = os.path.realpath(path)
+    if real_p.startswith(os.path.realpath(PREFIXO) + os.sep):
+        return False
+    if _pode_lembrar(path, ftype):
+        antes = _ler_aprovados().get(real_p)
+        if antes and antes == _impressao(path):
+            return False
+    # Todo o resto pergunta: Downloads, pendrive, area de trabalho, rede...
+    return True
 
 
 def _show_msg(msg_type, title, detail):
@@ -236,14 +287,14 @@ def _confirm_open_windows(path, publisher=""):
     nm = Gtk.Label(label=name, xalign=0)
     nm.set_line_wrap(True)
     grid.attach(nm, 1, 0, 1, 1)
-    grid.attach(Gtk.Label(label="Editor:", xalign=0), 0, 1, 1, 1)
+    grid.attach(Gtk.Label(label="Editor (não verificado):", xalign=0), 0, 1, 1, 1)
     grid.attach(Gtk.Label(label=publisher or "Editor desconhecido", xalign=0), 1, 1, 1, 1)
     area.pack_start(grid, False, False, 0)
 
     warn = Gtk.Label(
         label=(
-            "Atenção: programas baixados fora da Loja de Aplicativos podem conter "
-            "vírus ou causar alterações indesejadas. Só execute se você confiar na origem."
+            "Atenção: este programa terá acesso aos seus arquivos e pode conter vírus. "
+            "Só execute se você confiar na origem."
         ),
         xalign=0,
     )
@@ -782,9 +833,20 @@ def main(argv):
                 return 1
             publisher = re.sub(r"\s*[<(]?\S+@\S+", "", pe["publisher"]).strip()
 
+        if ftype == "bat" and re.search(r'[&|<>^%"!\r\n]', name):
+            _show_msg(
+                Gtk.MessageType.WARNING,
+                "Nome de arquivo não permitido",
+                "O nome deste arquivo .bat tem símbolos que podem executar outros comandos. "
+                "Renomeie o arquivo se você confia nele.",
+            )
+            return 1
+
         if _needs_confirm(path, ftype):
             if not _confirm_open_windows(path, publisher=publisher):
                 return 0
+            if _pode_lembrar(path, ftype):
+                _lembrar_aprovado(path)
 
         return _run_wine(path, ftype)
 

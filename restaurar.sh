@@ -118,7 +118,7 @@ fi
 
 # Encerra o menu Iniciar residente (so se o processo for mesmo ele)
 START_PID_FILE="${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/win11-start.residente}"
-START_PID_FILE="${START_PID_FILE:-/tmp/win11-start-$(id -u).residente}"
+START_PID_FILE="${START_PID_FILE:-$HOME/.cache/win11-start/win11-start.residente}"
 if [[ -r "$START_PID_FILE" ]]; then
     START_PID="$(tr -cd '0-9' < "$START_PID_FILE")"
     if [[ -n "$START_PID" ]] && tr '\0' ' ' < "/proc/$START_PID/cmdline" 2>/dev/null | grep -c 'win11_start.*--residente' >/dev/null; then
@@ -145,7 +145,10 @@ while IFS= read -r linha || [[ -n "$linha" ]]; do
                 continue
             fi
             if [[ -e "$src" || -L "$src" ]]; then
-                if [[ -d "$dst" && ! -L "$dst" ]]; then
+                # Um link no destino e trocado, nunca seguido
+                if [[ -L "$dst" ]]; then
+                    rm -f "$dst"
+                elif [[ -d "$dst" ]]; then
                     rm -rf "$dst"
                 fi
                 mkdir -p "$(dirname "$dst")"
@@ -164,9 +167,14 @@ while IFS= read -r linha || [[ -n "$linha" ]]; do
             key="${resto%%:*}"
             abs="${resto#*:}"
             src="$BACKUP_DIR/extra/$key"
-            if [[ -n "$abs" && -e "$src" ]]; then
+            if [[ -z "$key" || "$key" == *"/"* || "$key" == *".."* || "$abs" != "$HOME/"* || "$abs" == *"/../"* || "$abs" == *"/.." ]]; then
+                echo "Aviso: caminho invalido em estado.txt: '$abs'" >&2
+                continue
+            fi
+            if [[ -e "$src" ]]; then
                 mkdir -p "$(dirname "$abs")"
-                cp -a "$src" "$abs"
+                if [[ -L "$abs" ]]; then rm -f "$abs"; fi
+                cp -a --remove-destination "$src" "$abs"
             fi
             ;;
         EXTRA_ABSENT:*)
@@ -373,6 +381,6 @@ echo "Restauracao concluida com sucesso."
 echo "Copia do estado anterior a restauracao salva em: $PRE_BACKUP"
 echo "O backup original permanece preservado em: $BACKUP_DIR"
 echo "Se as telas de login/inicializacao foram instaladas, desfaca com:"
-echo "  sudo bash sistema/desfazer-sistema.sh"
+echo "  sudo bash /var/backups/win11-visual/desfazer-sistema.sh"
 echo "Para tirar tambem o chat de IA do Rayforge (se instalado):"
 echo "  bash laser/remover-laser.sh"

@@ -29,6 +29,25 @@ else
     USER_HOME="${HOME}"
 fi
 
+# As origens ficam em pastas que o usuario altera: quem le e o proprio usuario, nunca
+# o administrador. Assim um link trocado nao expoe nem altera arquivo do sistema.
+como_usuario() {
+    if [[ -n "${TARGET_USER}" && "${TARGET_USER}" != root ]]; then
+        runuser -u "${TARGET_USER}" -- "$@"
+    else
+        "$@"
+    fi
+}
+copiar_arquivo() {   # origem destino
+    rm -f -- "$2"
+    como_usuario cat -- "$1" > "$2"
+    chown root:root "$2"
+    chmod 644 "$2"
+}
+copiar_pasta() {     # origem destino (destino recem-criado)
+    como_usuario tar -C "$1" -cf - . | tar -C "$2" --no-same-owner --no-same-permissions -xf -
+}
+
 # Origens do tema, icones e papel de parede (podem ser sobrescritas por env)
 THEME_SRC="${WIN11_THEME_SRC:-}"
 ICONS_SRC="${WIN11_ICONS_SRC:-}"
@@ -69,7 +88,7 @@ if [[ ! -f "${PLYMOUTH_SRC}/logo.png" || ! -f "${PLYMOUTH_SRC}/dot.png" \
    || ! -f "${PLYMOUTH_SRC}/box.png" || ! -f "${PLYMOUTH_SRC}/bullet.png" ]]; then
     if [[ -f "${GERADOR_SRC}" ]] && command -v python3 >/dev/null 2>&1; then
         echo "Gerando imagens PNG do Plymouth com gerar_imagens.py..."
-        python3 "${GERADOR_SRC}"
+        como_usuario python3 "${GERADOR_SRC}"
     else
         echo "Erro: imagens PNG do Plymouth ausentes e gerar_imagens.py/python3 indisponivel." >&2
         exit 1
@@ -112,9 +131,9 @@ rollback() {
     if [[ "${ALTERADO}" -eq 1 ]]; then
         echo "" >&2
         echo "Erro ou interrupcao detectada (codigo ${code}). Revertendo alteracoes a partir de ${BACKUP_DIR}..." >&2
-        if ! bash "${SCRIPT_DIR}/desfazer-sistema.sh" "${BACKUP_DIR}"; then
+        if ! bash "${DESFAZER}" "${BACKUP_DIR}"; then
             echo "AVISO CRITICO: o rollback falhou! Verifique manualmente e rode:" >&2
-            echo "  sudo bash ${SCRIPT_DIR}/desfazer-sistema.sh ${BACKUP_DIR}" >&2
+            echo "  sudo bash ${DESFAZER} ${BACKUP_DIR}" >&2
         fi
     elif [[ -n "${BACKUP_DIR}" && "${IS_ORIGINAL}" -eq 1 && ! -f "${BACKUP_DIR}/completo" ]]; then
         rm -rf "${BACKUP_DIR}"
@@ -132,6 +151,9 @@ ORIGINAL_DIR="${BACKUP_ROOT}/original"
 STAMP="$(date +%Y-%m-%d_%H-%M-%S)"
 mkdir -p "${BACKUP_ROOT}"
 chmod 700 "${BACKUP_ROOT}"
+# Copia protegida: desfazer nao depende de um arquivo que outro programa possa alterar
+DESFAZER="${BACKUP_ROOT}/desfazer-sistema.sh"
+install -m 700 -o root -g root "${SCRIPT_DIR}/desfazer-sistema.sh" "${DESFAZER}"
 
 if [[ ! -d "${ORIGINAL_DIR}" ]]; then
     BACKUP_DIR="${ORIGINAL_DIR}"
@@ -201,28 +223,22 @@ ALTERADO=1
 echo "[1/6] Instalando tema Plymouth em /usr/share/plymouth/themes/win11 ..."
 rm -rf /usr/share/plymouth/themes/win11
 install -d -m 755 -o root -g root /usr/share/plymouth/themes/win11
-install -m 644 -o root -g root \
-    "${PLYMOUTH_SRC}/win11.plymouth" \
-    "${PLYMOUTH_SRC}/win11.script" \
-    "${PLYMOUTH_SRC}/logo.png" \
-    "${PLYMOUTH_SRC}/dot.png" \
-    "${PLYMOUTH_SRC}/iniciando.png" \
-    "${PLYMOUTH_SRC}/desligando.png" \
-    "${PLYMOUTH_SRC}/box.png" \
-    "${PLYMOUTH_SRC}/bullet.png" \
-    /usr/share/plymouth/themes/win11/
+for f in win11.plymouth win11.script logo.png dot.png iniciando.png desligando.png box.png bullet.png; do
+    copiar_arquivo "${PLYMOUTH_SRC}/${f}" "/usr/share/plymouth/themes/win11/${f}"
+done
 
 echo "[2/6] Copiando tema Win11-Light para /usr/share/themes/Win11-Light ..."
 rm -rf /usr/share/themes/Win11-Light
 install -d -m 755 -o root -g root /usr/share/themes/Win11-Light
-cp -a "${THEME_SRC}/." /usr/share/themes/Win11-Light/
+copiar_pasta "${THEME_SRC}" /usr/share/themes/Win11-Light
 chown -R root:root /usr/share/themes/Win11-Light
 chmod -R a+rX /usr/share/themes/Win11-Light
 
 echo "[3/6] Copiando icones Win11 para /usr/share/icons/Win11 ..."
 rm -rf /usr/share/icons/Win11
 install -d -m 755 -o root -g root /usr/share/icons/Win11
-cp -a "${ICONS_SRC}/." /usr/share/icons/Win11/
+copiar_pasta "${ICONS_SRC}" /usr/share/icons/Win11
+rm -f /usr/share/icons/Win11/icon-theme.cache /usr/share/icons/Win11/.icon-theme.cache
 
 # Converte link absoluto preferences/22 para link relativo no destino
 PREF22="/usr/share/icons/Win11/preferences/22"
@@ -245,7 +261,7 @@ fi
 
 # Garante que index.theme no destino tambem herde Adwaita e Mint-Y
 INDEX_THEME="/usr/share/icons/Win11/index.theme"
-if [[ -f "${INDEX_THEME}" ]] && command -v python3 >/dev/null 2>&1; then
+if [[ -f "${INDEX_THEME}" && ! -L "${INDEX_THEME}" ]] && command -v python3 >/dev/null 2>&1; then
     python3 - "${INDEX_THEME}" <<'PYEOF'
 import sys
 from pathlib import Path
@@ -287,10 +303,10 @@ fi
 echo "[4/6] Copiando papel de parede para /usr/share/backgrounds/win11/wallpaper.jpg ..."
 rm -rf /usr/share/backgrounds/win11
 install -d -m 755 -o root -g root /usr/share/backgrounds/win11
-install -m 644 -o root -g root "${WALLPAPER_SRC}" /usr/share/backgrounds/win11/wallpaper.jpg
+copiar_arquivo "${WALLPAPER_SRC}" /usr/share/backgrounds/win11/wallpaper.jpg
 
 echo "[5/6] Instalando /etc/lightdm/slick-greeter.conf ..."
-install -m 644 -o root -g root "${GREETER_SRC}" /etc/lightdm/slick-greeter.conf
+copiar_arquivo "${GREETER_SRC}" /etc/lightdm/slick-greeter.conf
 
 echo "[6/6] Registrando Plymouth e atualizando initramfs ..."
 LC_ALL=C update-alternatives --install \
@@ -319,4 +335,4 @@ echo "  - Icones: /usr/share/icons/Win11"
 echo "  - Papel de parede: /usr/share/backgrounds/win11/wallpaper.jpg"
 echo "  - Login/Bloqueio (slick-greeter + light-locker): /etc/lightdm/slick-greeter.conf"
 echo "  - /etc/default/grub, login automatico e senhas NAO foram alterados."
-echo "  - Para desfazer: sudo bash ${SCRIPT_DIR}/desfazer-sistema.sh"
+echo "  - Para desfazer: sudo bash ${DESFAZER}"

@@ -33,14 +33,14 @@ def _runtime_dir() -> str:
     runtime = os.environ.get("XDG_RUNTIME_DIR")
     if runtime and os.path.isdir(runtime):
         return runtime
-    return "/tmp"
+    # Reserva: pasta so do usuario, nunca um nome previsivel em /tmp
+    base = os.path.expanduser("~/.cache/win11-start")
+    os.makedirs(base, mode=0o700, exist_ok=True)
+    return base
 
 
 def _runtime_file(name: str) -> str:
-    base = _runtime_dir()
-    if base == "/tmp":
-        return os.path.join(base, f"win11-start-{os.getuid()}.{name}")
-    return os.path.join(base, f"win11-start.{name}")
+    return os.path.join(_runtime_dir(), f"win11-start.{name}")
 
 
 def _pid_file_path() -> str:

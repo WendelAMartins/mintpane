@@ -452,8 +452,12 @@ def _toggle_instancia_existente():
                 cmd_path = f"/proc/{pid}/cmdline"
                 if os.path.isfile(cmd_path):
                     with open(cmd_path, "rb") as cf:
-                        cmdline = cf.read().decode("utf-8", errors="ignore")
-                    if "win11-emoji" in cmdline:
+                        argv = cf.read().decode("utf-8", errors="ignore").split("\0")
+                    # O programa em si, nao algo que so cite o nome (ex.: um editor)
+                    nomes = [os.path.basename(x) for x in argv[:2]]
+                    if nomes[0] == "win11-emoji" or (
+                        nomes[0].startswith("python") and nomes[-1] == "win11-emoji"
+                    ):
                         os.kill(pid, signal.SIGTERM)
                         return True
         except (OSError, ValueError):
