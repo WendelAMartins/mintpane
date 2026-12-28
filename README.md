@@ -108,7 +108,6 @@ Um aplicativo no estilo do Windows, com pesquisa, para não precisar procurar op
 - **Pontos de restauração** das configurações, sem ocupar quase nada do disco.
 - **Num Lock** que liga sozinho só quando há teclado externo com números.
 - Telas de **inicialização e login** combinando com o resto.
-- Chat de IA para quem usa **corte a laser** no Rayforge (módulo separado e opcional).
 
 ### Atalhos de teclado
 
@@ -124,7 +123,7 @@ Um aplicativo no estilo do Windows, com pesquisa, para não precisar procurar op
 | **Ctrl+Shift+Esc** | Gerenciador de Tarefas |
 | **Ctrl+Alt+Delete** | Opções de energia |
 
-*Programas do Windows, melhorias do dia a dia, otimizações, telas de inicialização e laser são partes opcionais: você escolhe o que instalar.*
+*Programas do Windows, melhorias do dia a dia, otimizações e telas de inicialização são partes opcionais: você escolhe o que instalar.*
 
 ---
 
@@ -211,7 +210,6 @@ cd mintpane
 | `--sim` | Pula a pergunta de confirmação |
 | `--teste` | Só verifica o ambiente e mostra o que mudaria (não altera nada) |
 | `--com-winapps` | Executa também `winapps/instalar-winapps.sh` |
-| `--com-laser` | Executa também `laser/instalar-laser.sh` (chat de IA do Rayforge) |
 | `--sem-menu` | Mantém o menu atual do painel e os atalhos `Super_L` / `<Super>s` |
 | `-h`, `--help` | Mostra a ajuda |
 
@@ -305,47 +303,24 @@ sudo bash otimizar/otimizar-sistema.sh --desfazer
 bash otimizar/otimizar-usuario.sh --desfazer
 ```
 
-### Telas do sistema e módulo laser
+### Telas do sistema
 
 ```bash
 # Se instalou as telas de login/inicialização
 sudo bash /var/backups/win11-visual/desfazer-sistema.sh
-
-# Se instalou o chat de IA do Rayforge
-bash laser/remover-laser.sh
 ```
 
 ---
 
 ## Segurança e privacidade
 
-- **Sem `sudo` escondido:** `./instalar.sh`, `./restaurar.sh`, `winapps/instalar-winapps.sh`, `winapps/remover-winapps.sh`, `melhorias/instalar-melhorias.sh`, `otimizar/otimizar-usuario.sh` e `laser/instalar-laser.sh` rodam apenas dentro da sua pasta pessoal e recusam execução como root quando aplicável.
+- **Sem `sudo` escondido:** `./instalar.sh`, `./restaurar.sh`, `winapps/instalar-winapps.sh`, `winapps/remover-winapps.sh`, `melhorias/instalar-melhorias.sh` e `otimizar/otimizar-usuario.sh` rodam apenas dentro da sua pasta pessoal e recusam execução como root quando aplicável.
 - **Passos com administrador separados:** `winapps/preparar-programas.sh`, `melhorias/preparar-melhorias.sh`, `otimizar/otimizar-sistema.sh` e `sistema/instalar-sistema.sh` ficam isolados e claros.
 - **Trava de segurança no `apt`:** `winapps/preparar-programas.sh` usa apenas repositórios já configurados no sistema e interrompe se a instalação fosse remover algum pacote existente.
 - **O Wine não é uma barreira de segurança:** embora a unidade `Z:` seja removida, um programa malicioso do Windows ainda pode ler ou alterar arquivos em `Downloads`, `Documentos` e `Área de Trabalho`. Só execute programas em que você confia.
 - **Verificação antes de abrir:** `win11-abrir-programa` identifica o tipo real do arquivo pelo conteúdo (*magic bytes*), pede confirmação para qualquer programa de fora do ambiente do Wine e não usa `shell=True`.
 - **Sem telemetria:** os scripts principais não enviam dados pela internet.
 - **Falhas de segurança:** não abra *issue* pública; use **Security > Report a vulnerability** no GitHub.
-
----
-
-## Laser (opcional)
-
-O módulo `laser/` instala um chat de IA dentro do [Rayforge](https://rayforge.org/) (`org.rayforge.rayforge`) para auxiliar na edição de projetos de corte a laser:
-
-```bash
-# Pelo instalador principal:
-./instalar.sh --com-laser
-
-# Ou diretamente (sem sudo):
-bash laser/instalar-laser.sh
-```
-
-O Rayforge continua isolado em Flatpak e ganha permissão apenas para conversar com a ponte D-Bus `br.win11.LaserIA`. Para remover apenas o chat (mantendo o Rayforge, seus projetos e configurações da máquina):
-
-```bash
-bash laser/remover-laser.sh
-```
 
 ---
 
@@ -369,7 +344,6 @@ bash laser/remover-laser.sh
 ├── melhorias/             # Office, Win+V, emojis, Num Lock e pontos de restauração (opcional)
 ├── otimizar/              # Otimizações opcionais de memória e navegador
 ├── sistema/               # Telas opcionais de inicialização (Plymouth) e login (LightDM)
-├── laser/                 # Chat de IA opcional para o Rayforge
 ├── docs/                  # Documentação complementar e imagens/GIFs
 └── .github/workflows/     # Verificação automática de sintaxe (bash -n e py_compile)
 ```

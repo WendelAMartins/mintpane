@@ -110,7 +110,6 @@ A Windows-style app with search, so you do not have to hunt for options scattere
 - **Restore points** for your settings, taking almost no disk space.
 - **Num Lock** that turns on by itself only when an external keyboard with a number pad is connected.
 - Matching **boot and login** screens.
-- AI chat for **laser cutting** in Rayforge (separate, optional module).
 
 ### Keyboard shortcuts
 
@@ -126,7 +125,7 @@ A Windows-style app with search, so you do not have to hunt for options scattere
 | **Ctrl+Shift+Esc** | Task Manager |
 | **Ctrl+Alt+Delete** | Power options |
 
-*Windows programs, everyday extras, optimizations, boot screens and laser are optional parts: you choose what to install.*
+*Windows programs, everyday extras, optimizations and boot screens are optional parts: you choose what to install.*
 
 ---
 
@@ -213,7 +212,6 @@ cd mintpane
 | `--sim` | Skips the confirmation prompt |
 | `--teste` | Checks the environment and shows what would change (changes nothing) |
 | `--com-winapps` | Also runs `winapps/instalar-winapps.sh` |
-| `--com-laser` | Also runs `laser/instalar-laser.sh` (Rayforge AI chat) |
 | `--sem-menu` | Keeps the current panel menu and `Super_L` / `<Super>s` shortcuts |
 | `-h`, `--help` | Shows help |
 
@@ -307,47 +305,24 @@ sudo bash otimizar/otimizar-sistema.sh --desfazer
 bash otimizar/otimizar-usuario.sh --desfazer
 ```
 
-### System screens and laser module
+### System screens
 
 ```bash
 # If you installed the boot/login screens
 sudo bash /var/backups/win11-visual/desfazer-sistema.sh
-
-# If you installed the Rayforge AI chat
-bash laser/remover-laser.sh
 ```
 
 ---
 
 ## Security and privacy
 
-- **No hidden `sudo`:** `./instalar.sh`, `./restaurar.sh`, `winapps/instalar-winapps.sh`, `winapps/remover-winapps.sh`, `melhorias/instalar-melhorias.sh`, `otimizar/otimizar-usuario.sh`, and `laser/instalar-laser.sh` run strictly inside your home directory and refuse to run as root where applicable.
+- **No hidden `sudo`:** `./instalar.sh`, `./restaurar.sh`, `winapps/instalar-winapps.sh`, `winapps/remover-winapps.sh`, `melhorias/instalar-melhorias.sh`, and `otimizar/otimizar-usuario.sh` run strictly inside your home directory and refuse to run as root where applicable.
 - **Administrator steps kept separate:** `winapps/preparar-programas.sh`, `melhorias/preparar-melhorias.sh`, `otimizar/otimizar-sistema.sh`, and `sistema/instalar-sistema.sh` are isolated and explicit.
 - **`apt` safety guard:** `winapps/preparar-programas.sh` only uses already-configured repositories and aborts if the installation would remove any existing package.
 - **Wine is not a security sandbox:** even with `Z:` removed, a malicious Windows program can still access files in `Downloads`, `Documents`, and `Desktop`. Only run programs you trust.
 - **Checks before launching:** `win11-abrir-programa` detects real file types using magic bytes, asks for confirmation for any program from outside the Wine prefix, and never uses `shell=True`.
 - **No telemetry:** the main scripts do not send any data over the network.
 - **Security issues:** do not open a public issue; use **Security > Report a vulnerability** on GitHub.
-
----
-
-## Laser (optional)
-
-The `laser/` module installs an AI chat inside [Rayforge](https://rayforge.org/) (`org.rayforge.rayforge`) to help edit laser-cutting projects:
-
-```bash
-# Via the main installer:
-./instalar.sh --com-laser
-
-# Or directly (no sudo):
-bash laser/instalar-laser.sh
-```
-
-Rayforge remains isolated in Flatpak and only gains permission to talk to the `br.win11.LaserIA` D-Bus bridge. To remove just the chat (keeping Rayforge, your projects, and machine settings):
-
-```bash
-bash laser/remover-laser.sh
-```
 
 ---
 
@@ -371,7 +346,6 @@ bash laser/remover-laser.sh
 ├── melhorias/             # Office, Win+V, emoji, Num Lock, and restore points (optional)
 ├── otimizar/              # Optional memory and browser optimizations
 ├── sistema/               # Optional boot (Plymouth) and login (LightDM) screens
-├── laser/                 # Optional Rayforge AI chat
 ├── docs/                  # Extra documentation and screenshots/GIFs
 └── .github/workflows/     # Automated syntax checks (bash -n and py_compile)
 ```
