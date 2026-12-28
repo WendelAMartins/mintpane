@@ -1,0 +1,239 @@
+#!/usr/bin/env python3
+"""Painel de Configurações Rápidas estilo Windows 11 (sob demanda, 0 MB em idle)."""
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gdk, Gtk
+
+CSS = b"""
+window.win11-qs {
+    background-color: #f3f3f3;
+    border: 1px solid #d2d2d2;
+    border-radius: 10px;
+}
+togglebutton.qs-tile {
+    background-color: #ffffff;
+    background-image: none;
+    border: 1px solid #dedede;
+    border-radius: 6px;
+    padding: 8px 10px;
+    color: #1f1f1f;
+    box-shadow: none;
+}
+togglebutton.qs-tile:checked {
+    background-color: #0067c0;
+    border-color: #0067c0;
+    color: #ffffff;
+}
+button.qs-footer-btn {
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 4px 8px;
+}
+button.qs-footer-btn:hover {
+    background-color: #e4e4e4;
+}
+"""
+
+
+def _run(cmd, timeout=3):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+        return r.returncode, r.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return 1, ""
+
+
+def _wifi_ativo():
+    rc, out = _run(["nmcli", "radio", "wifi"])
+    return rc == 0 and "enabled" in out.lower()
+
+
+def _bt_disponivel():
+    return os.path.isdir("/sys/class/bluetooth") and bool(os.listdir("/sys/class/bluetooth"))
+
+
+def _bt_ativo():
+    rc, out = _run(["bluetoothctl", "show"])
+    return rc == 0 and "Powered: yes" in out
+
+
+def _dnd_ativo():
+    rc, out = _run(["xfconf-query", "-c", "xfce4-notifyd", "-p", "/do-not-disturb"])
+    return rc == 0 and out.strip().lower() == "true"
+
+
+def _luz_noturna_cmd():
+    cand = os.path.join(os.path.dirname(os.path.abspath(__file__)), "win11-luz-noturna")
+    if os.path.isfile(cand):
+        return cand
+    return shutil.which("win11-luz-noturna") or ""
+
+
+def _luz_ativa():
+    cmd = _luz_noturna_cmd()
+    if not cmd:
+        return False
+    rc, out = _run([cmd, "status"])
+    return rc == 0 and out.strip() == "on"
+
+
+def _volume_atual():
+    rc, out = _run(["pactl", "get-sink-volume", "@DEFAULT_SINK@"])
+    if rc == 0:
+        m = re.search(r"(\d+)%", out)
+        if m:
+            return max(0, min(150, int(m.group(1))))
+    return 50
+
+
+def _brilho_atual():
+    rc, out = _run(["brightnessctl", "-m"])
+    if rc == 0 and out:
+        partes = out.split(",")
+        if len(partes) >= 4 and partes[3].endswith("%"):
+            try:
+                return max(1, min(100, int(partes[3][:-1])))
+            except ValueError:
+                pass
+    return None
+
+
+class QuickSettingsWindow(Gtk.Window):
+    def __init__(self):
+        super().__init__(title="Configurações Rápidas")
+        self.set_decorated(False)
+        self.set_resizable(False)
+        self.set_keep_above(True)
+        self.set_skip_taskbar_hint(True)
+        self.set_type_hint(Gdk.WindowTypeHint.POPUP_MENU)
+        self.get_style_context().add_class("win11-qs")
+        self.set_default_size(320, -1)
+
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS)
+        screen = Gdk.Screen.get_default()
+        if screen is not None:
+            Gtk.StyleContext.add_provider_for_screen(
+                screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+            )
+
+        self.connect("key-press-event", self._on_key)
+        self.connect("focus-out-event", lambda *_: Gtk.main_quit())
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        root.set_margin_start(14)
+        root.set_margin_end(14)
+        root.set_margin_top(14)
+        root.set_margin_bottom(10)
+        self.add(root)
+
+        grid = Gtk.Grid(column_spacing=8, row_spacing=8, column_homogeneous=True)
+        root.pack_start(grid, False, False, 0)
+
+        col = row = 0
+
+        def add_tile(label, icon_name, active, on_toggle):
+            nonlocal col, row
+            btn = Gtk.ToggleButton()
+            btn.get_style_context().add_class("qs-tile")
+            btn.set_active(active)
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            img = Gtk.Image.new_from_icon_name(icon_name, Gtk.IconSize.BUTTON)
+            lbl = Gtk.Label(label=label)
+            box.pack_start(img, False, False, 0)
+            box.pack_start(lbl, False, False, 0)
+            btn.add(box)
+            btn.connect("toggled", lambda b: on_toggle(b.get_active()))
+            grid.attach(btn, col, row, 1, 1)
+            col += 1
+            if col >= 2:
+                col = 0
+                row += 1
+
+        if shutil.which("nmcli"):
+            add_tile("Wi-Fi", "network-wireless-symbolic", _wifi_ativo(),
+                     lambda on: _run(["nmcli", "radio", "wifi", "on" if on else "off"]))
+        if _bt_disponivel() and shutil.which("bluetoothctl"):
+            add_tile("Bluetooth", "bluetooth-symbolic", _bt_ativo(),
+                     lambda on: _run(["bluetoothctl", "power", "on" if on else "off"]))
+        add_tile("Não perturbe", "notifications-disabled-symbolic", _dnd_ativo(),
+                 lambda on: _run(["xfconf-query", "-c", "xfce4-notifyd", "-p", "/do-not-disturb",
+                                  "-n", "-t", "bool", "-s", "true" if on else "false"]))
+        ln_cmd = _luz_noturna_cmd()
+        if ln_cmd:
+            add_tile("Luz noturna", "night-light-symbolic", _luz_ativa(),
+                     lambda on: _run([ln_cmd, "on" if on else "off"]))
+
+        if shutil.which("pactl"):
+            vbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            vbox.pack_start(Gtk.Image.new_from_icon_name("audio-volume-high-symbolic", Gtk.IconSize.MENU), False, False, 0)
+            vscale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 5)
+            vscale.set_draw_value(False)
+            vscale.set_value(min(100, _volume_atual()))
+            vscale.connect("value-changed", lambda s: _run(["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{int(s.get_value())}%"]))
+            vbox.pack_start(vscale, True, True, 0)
+            root.pack_start(vbox, False, False, 0)
+
+        if shutil.which("brightnessctl"):
+            br = _brilho_atual()
+            if br is not None:
+                bbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                bbox.pack_start(Gtk.Image.new_from_icon_name("display-brightness-symbolic", Gtk.IconSize.MENU), False, False, 0)
+                bscale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 5, 100, 5)
+                bscale.set_draw_value(False)
+                bscale.set_value(br)
+                bscale.connect("value-changed", lambda s: _run(["brightnessctl", "set", f"{int(s.get_value())}%"]))
+                bbox.pack_start(bscale, True, True, 0)
+                root.pack_start(bbox, False, False, 0)
+
+        footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        cfg_btn = Gtk.Button()
+        cfg_btn.get_style_context().add_class("qs-footer-btn")
+        cfg_btn.set_image(Gtk.Image.new_from_icon_name("preferences-system-symbolic", Gtk.IconSize.MENU))
+        cfg_btn.set_tooltip_text("Abrir Configurações")
+        cfg_btn.connect("clicked", self._abrir_config)
+        footer.pack_end(cfg_btn, False, False, 0)
+        root.pack_start(footer, False, False, 0)
+
+        self._posicionar_canto_inferior_direito()
+
+    def _posicionar_canto_inferior_direito(self):
+        display = Gdk.Display.get_default()
+        if display is None:
+            return
+        mon = display.get_primary_monitor() or display.get_monitor(0)
+        if mon is None:
+            return
+        geo = mon.get_workarea()
+        self.move(max(geo.x, geo.x + geo.width - 332), max(geo.y, geo.y + geo.height - 270))
+
+    def _on_key(self, _w, ev):
+        if ev.keyval == Gdk.KEY_Escape:
+            Gtk.main_quit()
+            return True
+        return False
+
+    def _abrir_config(self, _b):
+        cmd = os.path.expanduser("~/.local/bin/win11-settings")
+        if os.path.isfile(cmd):
+            subprocess.Popen([cmd], start_new_session=True)
+        Gtk.main_quit()
+
+
+def main():
+    win = QuickSettingsWindow()
+    win.show_all()
+    win.present()
+    Gtk.main()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

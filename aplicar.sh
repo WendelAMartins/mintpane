@@ -321,8 +321,10 @@ xfset xfce4-desktop /desktop-menu/show bool true
 # Atalhos de teclado (nao mexer em <Super>v)
 START_CMD="$HOME/.local/bin/win11-start"
 POWER_CMD="$HOME/.local/bin/win11-power-menu"
+QS_CMD="$HOME/.local/bin/win11-quick-settings"
 
 xfset xfce4-keyboard-shortcuts "/commands/custom/<Primary><Alt>Delete" string "$POWER_CMD"
+xfset xfce4-keyboard-shortcuts "/commands/custom/<Super>a" string "$QS_CMD"
 
 if [[ "$SEM_MENU" -eq 0 ]]; then
     echo "[4/5] Configurando atalhos do menu win11-start..."
