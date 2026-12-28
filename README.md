@@ -2,7 +2,9 @@
 
 # MintPane
 
-Deixa o **Linux Mint 22 com XFCE** com a aparência e o uso parecidos com o Windows, sem deixar computadores simples lentos.
+**O visual e o jeito de usar que você já conhece do Windows, com a leveza do Linux.**
+
+O MintPane transforma o **Linux Mint XFCE** em um sistema familiar e leve, feito para PCs e notebooks mais fracos. É para quem não quer aposentar um computador que ainda funciona e para quem está trocando o Windows pelo Linux e quer se sentir em casa desde o primeiro dia.
 
 ![Linux Mint 22](https://img.shields.io/badge/Linux_Mint-22-87CF3E?style=flat-square&logo=linuxmint&logoColor=white)
 ![XFCE 4.18](https://img.shields.io/badge/XFCE-4.18-2284F2?style=flat-square&logo=xfce&logoColor=white)
@@ -11,53 +13,118 @@ Deixa o **Linux Mint 22 com XFCE** com a aparência e o uso parecidos com o Wind
 ![Licença MIT](https://img.shields.io/badge/licença-MIT-blue?style=flat-square)
 ![PRs bem-vindos](https://img.shields.io/badge/PRs-bem--vindos-brightgreen?style=flat-square)
 
-![Área de trabalho com o MintPane](docs/img/area-de-trabalho.png)
+![Área de trabalho com o MintPane](docs/img/area-de-trabalho.webp)
 
-> **Estado:** experimental. Testado no dia a dia em um único notebook (Celeron N3350, 3,6 GB de RAM utilizável). Experimente primeiro em uma máquina virtual ou em um usuário de teste.
+> **Testado em:** Linux Mint 22.3 XFCE, em um notebook com Intel Celeron N3350 (2 núcleos), 4 GB de RAM (3,6 GB utilizáveis), SSD e tela de 1366×768. É nele que o projeto roda todos os dias. Ainda é experimental: em outro computador, comece pelo `./instalar.sh --teste`, que mostra tudo sem alterar nada.
+
+## Destaques
+
+- **Menu Iniciar em cerca de 0,1 segundo**, com busca de programas, configurações e arquivos.
+- **Explorador de Arquivos próprio**, com abas, Este Computador, miniaturas e desfazer.
+- **Configurações de verdade:** 10 categorias e 37 telas em português, do Wi-Fi à impressora.
+- **Abre `.exe` e `.msi` com dois cliques**, com aviso de segurança antes.
+- **Atalhos que você já sabe de cor:** Win, Win+E, Win+V, Win+., Win+Shift+S, Ctrl+Shift+Esc.
+- **Leve:** memória compactada, navegador econômico e poucos processos próprios rodando em segundo plano.
+- **Volta atrás:** faz cópia de segurança antes de mudar e tem um comando para restaurar.
 
 ---
 
-## Por que existe
-
-Em casa havia um notebook simples — **Intel Celeron N3350 com 3,6 GB de RAM** — usado por gente da família acostumada ao Windows. A ideia foi continuar usando o mesmo computador, sem precisar trocar de máquina, mas com uma experiência familiar: Menu Iniciar, barra de tarefas na parte de baixo, Explorador de Arquivos claro e abertura de programas `.exe` com dois cliques.
-
-O resultado é um conjunto de scripts leves que ajustam o XFCE dentro da pasta pessoal do usuário (`~`), sempre com cópia de segurança para voltar atrás.
-
----
-
-## O que muda
+## Tudo o que ele faz
 
 ### Menu Iniciar
 
-![Menu Iniciar](docs/img/menu.gif)
+![Menu Iniciar com busca](docs/img/menu.webp)
 
-O botão Iniciar e as teclas `Super` (tecla Windows) e `Super+S` abrem um menu com busca rápida e acesso aos aplicativos. O atalho `Ctrl+Alt+Delete` abre o menu de energia. Se preferir manter o menu original do XFCE, use `--sem-menu` na instalação.
+- Abre com a tecla **Win**, com **Win+S** ou pelo botão da barra. Fica pronto desde o login, por isso aparece quase na hora.
+- **Busca enquanto você digita:** programas, telas de configuração e arquivos recentes. Ignora acentos e, se não achar nada, oferece a pesquisa na web.
+- **Aplicativos fixados:** fixe e desafixe com o botão direito.
+- **Recomendados:** os últimos arquivos abertos (dá para desligar).
+- **Todos os aplicativos** em lista, com programas novos aparecendo sozinhos.
+- Foto e nome da conta, e botão de energia com bloquear, suspender, reiniciar e desligar.
 
 ### Explorador de Arquivos
 
-![Explorador de Arquivos](docs/img/explorador.gif)
+![Explorador de Arquivos](docs/img/explorador.webp)
 
-A tela **Este Computador** (também aberta por `Super+E`) mostra as pastas principais e o espaço livre dos discos. O Thunar continua instalado como reserva e pode ser aberto normalmente pelo comando `thunar`.
+- **Este Computador** com as pastas principais e o espaço livre de cada disco. Abre com **Win+E**.
+- **Abas**, caminho clicável, painel lateral e pesquisa dentro da pasta.
+- **Detalhes ou ícones** médios, grandes e extra grandes, com miniaturas das imagens.
+- Copiar, recortar, colar, renomear e excluir com os atalhos de sempre, e **Ctrl+Z para desfazer**.
+- Janela de progresso nas cópias e pergunta de **substituir ou ignorar** quando o arquivo já existe.
+- **Lixeira** com restaurar e esvaziar.
+- Botão direito com **Abrir com**, **Compactar**, **Extrair Tudo**, **Copiar como caminho** e **Propriedades** com aba de segurança.
+- Pendrives e HDs externos com botão de ejetar.
+- Tipos de arquivo com nomes conhecidos e datas no formato brasileiro.
 
-### Instalar programas do Windows
+### Configurações
 
-![Instalar programa do Windows](docs/img/instalar.gif)
+![Configurações](docs/img/configuracoes.webp)
 
-Com dois cliques em um arquivo `.exe` ou `.msi`, o abridor verifica o tipo real do arquivo, mostra um aviso de segurança parecido com o do Windows para arquivos baixados e abre o programa usando o Wine em um ambiente separado — sem precisar digitar comandos no terminal.
+Um aplicativo no estilo do Windows, com pesquisa, para não precisar procurar opções espalhadas pelo Linux:
 
-### Resumo dos recursos
-
-| Recurso | O que entrega |
+| Categoria | O que dá para ajustar |
 | --- | --- |
-| Painel e barra de tarefas | Barra na parte de baixo com botão Iniciar, busca, Explorador, navegador padrão, Configurações, janelas abertas, bandeja, som, energia e relógio |
-| Menu Iniciar e energia | Menu próprio (`win11-start`) com busca; menu de energia em `Ctrl+Alt+Delete` |
-| Explorador e "Este Computador" | Visual em detalhes, datas `dd/mm/aaaa hh:mm`, espaço livre nos discos e ações no botão direito |
-| Captura de tela | `Print` / `Super+Shift+S` (região), `Alt+Print` (janela), `Super+Print` / `Shift+Print` (tela inteira) |
-| Tema e terminal | Tema claro `Win11-Light` no GTK 3 e nas janelas, touchpad com toque para clicar, terminal ajustado |
-| Programas do Windows (opcional) | Suporte a `.exe`, `.msi`, `.bat` e `.lnk` via Wine, além de `.deb`, `.AppImage` e `.flatpakref` |
-| Otimizações (opcional) | Memória compactada (`zswap` com `lz4`), política recomendada no Chrome/Chromium e ajuste de vídeo AV1 no Firefox |
-| Telas do sistema (opcional) | Tema de inicialização (Plymouth) e login/bloqueio (Slick Greeter) com backup e reversão |
-| Laser (opcional) | Chat de IA dentro do Rayforge para projetos de corte a laser |
+| **Sistema** | Tela, brilho e vários monitores; som de saída, microfone e volume por programa; notificações e Não perturbe; energia, tampa e saúde da bateria; armazenamento e limpeza; encaixe de janelas e áreas de trabalho |
+| **Bluetooth e dispositivos** | Parear aparelhos; impressoras, scanners e fila de impressão; mouse; touchpad; teclado; pendrives e abertura automática |
+| **Rede e internet** | Wi-Fi e redes salvas; cabo; IP e DNS; modo avião; ponto de acesso; VPN; firewall; diagnóstico de rede |
+| **Personalização** | Papel de parede; tema claro ou escuro; ícones e ponteiro; tamanho e alinhamento da barra; menu Iniciar; tela de bloqueio; fontes |
+| **Aplicativos** | Programas instalados, programas padrão e loja |
+| **Contas** | Foto, senha e contas para outras pessoas da casa |
+| **Hora e idioma** | Relógio automático, fuso horário, idioma e formatos |
+| **Acessibilidade** | Texto maior, alto contraste, lupa e teclado virtual |
+| **Atualização** | Atualizações do sistema e drivers |
+| **Sobre** | Dados reais do computador |
+
+### Barra de tarefas e janelas
+
+- Botão Iniciar, busca, Explorador, navegadores e Configurações sempre à mão.
+- Janelas abertas agrupadas por programa, bandeja, som, bateria, relógio e notificações.
+- Ícones **à esquerda ou no centro**, com altura ajustável e opção de ocultar sozinha.
+- Botões da janela à direita, encaixe de janelas nas bordas e prévia no **Alt+Tab**.
+- **Toque para clicar** no touchpad, já ligado.
+
+### Programas do Windows
+
+| Aviso antes de abrir | Programas e Recursos |
+| --- | --- |
+| ![Aviso ao abrir um .exe](docs/img/abrir-exe.webp) | ![Programas e Recursos](docs/img/programas.webp) |
+
+- **`.exe`, `.msi`, `.bat` e `.lnk`** com dois cliques, usando o Wine, sem terminal.
+- Identifica o arquivo pelo conteúdo, não só pelo nome, e **pede confirmação para o que vem de fora**.
+- Também cuida de **`.deb`, `.AppImage` e `.flatpakref`**.
+- Cria atalhos limpos, com o ícone do próprio programa.
+- Explica em português quando algo não vai funcionar: driver, antivírus, programa de 16 bits ou falta do .NET.
+- **Programas e Recursos** lista e desinstala programas do Linux e do Windows no mesmo lugar, e verifica antes se a remoção é segura.
+
+### Pequenas coisas que fazem falta
+
+| Painel de emojis | Opções de energia |
+| --- | --- |
+| ![Painel de emojis](docs/img/emoji.webp) | ![Opções de energia](docs/img/energia.webp) |
+
+- **Win+V:** histórico da área de transferência, apagado ao sair.
+- **Win+.** (ponto): emojis com busca em português.
+- **LibreOffice com faixa de opções**, salvando em `.docx`, `.xlsx` e `.pptx`.
+- **Pontos de restauração** das configurações, sem ocupar quase nada do disco.
+- **Num Lock** que liga sozinho só quando há teclado externo com números.
+- Telas de **inicialização e login** combinando com o resto.
+- Chat de IA para quem usa **corte a laser** no Rayforge (módulo separado e opcional).
+
+### Atalhos de teclado
+
+| Atalho | O que faz |
+| --- | --- |
+| **Win** ou **Win+S** | Menu Iniciar e busca |
+| **Win+E** | Este Computador |
+| **Win+V** | Histórico da área de transferência |
+| **Win+.** | Emojis |
+| **Win+Shift+S** ou **Print** | Capturar uma parte da tela |
+| **Alt+Print** | Capturar a janela |
+| **Win+Print** ou **Shift+Print** | Capturar a tela inteira |
+| **Ctrl+Shift+Esc** | Gerenciador de Tarefas |
+| **Ctrl+Alt+Delete** | Opções de energia |
+
+*Programas do Windows, melhorias do dia a dia, otimizações, telas de inicialização e laser são partes opcionais: você escolhe o que instalar.*
 
 ---
 
@@ -95,6 +162,8 @@ Os números abaixo foram medidos no notebook de referência (Celeron N3350, 3,6 
 
 | Medida | Valor | Como foi medido |
 | --- | --- | --- |
+| Abrir o Menu Iniciar | **0,11 s** em média (antes, cerca de 1 s) | Média de 5 aberturas |
+| Menu Iniciar em espera | **32 MB**, sem usar o processador | Memória real (PSS) |
 | Gerenciador de janelas (`xfwm4`) | **76 MB** | Memória real (PSS) |
 | Painel completo (`xfce4-panel` + itens) | **cerca de 70 MB** | Memória real (PSS) |
 | Área de trabalho (`xfdesktop`) | **24 MB** | Memória real (PSS) |
@@ -254,7 +323,7 @@ bash laser/remover-laser.sh
 - **Passos com administrador separados:** `winapps/preparar-programas.sh`, `melhorias/preparar-melhorias.sh`, `otimizar/otimizar-sistema.sh` e `sistema/instalar-sistema.sh` ficam isolados e claros.
 - **Trava de segurança no `apt`:** `winapps/preparar-programas.sh` usa apenas repositórios já configurados no sistema e interrompe se a instalação fosse remover algum pacote existente.
 - **O Wine não é uma barreira de segurança:** embora a unidade `Z:` seja removida, um programa malicioso do Windows ainda pode ler ou alterar arquivos em `Downloads`, `Documentos` e `Área de Trabalho`. Só execute programas em que você confia.
-- **Verificação antes de abrir:** `win11-abrir-programa` identifica o tipo real do arquivo pelo conteúdo (*magic bytes*), exibe aviso de segurança para instaladores e arquivos em `Downloads` e não usa `shell=True`.
+- **Verificação antes de abrir:** `win11-abrir-programa` identifica o tipo real do arquivo pelo conteúdo (*magic bytes*), pede confirmação para qualquer programa de fora do ambiente do Wine e não usa `shell=True`.
 - **Sem telemetria:** os scripts principais não enviam dados pela internet.
 - **Falhas de segurança:** não abra *issue* pública; use **Security > Report a vulnerability** no GitHub.
 

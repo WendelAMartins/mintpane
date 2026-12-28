@@ -4,10 +4,14 @@ Visão técnica rápida dos módulos opcionais e das imagens usadas no `README.m
 
 ## Imagens e demonstrações (`docs/img/`)
 
-- `docs/img/area-de-trabalho.png` — captura geral da área de trabalho
-- `docs/img/menu.gif` — abertura e busca no Menu Iniciar
-- `docs/img/explorador.gif` — navegação no Explorador de Arquivos e "Este Computador"
-- `docs/img/instalar.gif` — abertura de um `.exe` com dois cliques até o programa aberto
+- `docs/img/area-de-trabalho.webp` — área de trabalho
+- `docs/img/menu.webp` — Menu Iniciar com busca
+- `docs/img/explorador.webp` — Este Computador e uma pasta aberta
+- `docs/img/configuracoes.webp` — aplicativo Configurações
+- `docs/img/abrir-exe.webp` — aviso ao abrir um programa do Windows
+- `docs/img/programas.webp` — Programas e Recursos
+- `docs/img/emoji.webp` — painel de emojis
+- `docs/img/energia.webp` — opções de energia
 
 ## `winapps/` — Programas do Windows (opcional)
 

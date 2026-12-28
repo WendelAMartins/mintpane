@@ -2,7 +2,9 @@
 
 # MintPane
 
-Gives **Linux Mint 22 with XFCE** a look and workflow familiar to Windows users, without slowing down modest hardware.
+**The look and habits you already know from Windows, with the lightness of Linux.**
+
+MintPane turns **Linux Mint XFCE** into a familiar, lightweight system made for low-end PCs and laptops. It is for people who do not want to retire a computer that still works, and for anyone moving from Windows to Linux who wants to feel at home from day one.
 
 ![Linux Mint 22](https://img.shields.io/badge/Linux_Mint-22-87CF3E?style=flat-square&logo=linuxmint&logoColor=white)
 ![XFCE 4.18](https://img.shields.io/badge/XFCE-4.18-2284F2?style=flat-square&logo=xfce&logoColor=white)
@@ -11,53 +13,120 @@ Gives **Linux Mint 22 with XFCE** a look and workflow familiar to Windows users,
 ![License MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)
 ![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen?style=flat-square)
 
-![Desktop with MintPane](docs/img/area-de-trabalho.png)
+![Desktop with MintPane](docs/img/area-de-trabalho.webp)
 
-> **Status:** experimental. Used daily on a single laptop (Celeron N3350, 3.6 GB usable RAM). Try it first in a virtual machine or a test user account.
+> **Tested on:** Linux Mint 22.3 XFCE, on a laptop with an Intel Celeron N3350 (2 cores), 4 GB of RAM (3.6 GB usable), an SSD and a 1366×768 screen. The project runs on it every day. It is still experimental: on another computer, start with `./instalar.sh --teste`, which shows everything without changing anything.
+
+> **Language:** the interface is currently in Brazilian Portuguese only.
+
+## Highlights
+
+- **Start menu in about 0.1 seconds**, searching apps, settings and files.
+- **Its own File Explorer**, with tabs, This PC, thumbnails and undo.
+- **A real Settings app:** 10 categories and 37 pages, from Wi-Fi to printers.
+- **Opens `.exe` and `.msi` with a double-click**, with a security prompt first.
+- **Shortcuts you already know by heart:** Win, Win+E, Win+V, Win+., Win+Shift+S, Ctrl+Shift+Esc.
+- **Light:** compressed memory, a thriftier browser and few background processes of its own.
+- **Reversible:** backs up before changing anything and has one command to restore.
 
 ---
 
-## Why it exists
-
-At home there was a low-end laptop — an **Intel Celeron N3350 with 3.6 GB of RAM** — used by family members who were used to Windows. The goal was to keep using the same computer, without buying a new one, while providing a familiar experience: Start menu, bottom taskbar, a clear File Explorer, and double-click `.exe` support.
-
-The result is a set of lightweight scripts that configure XFCE inside the user's home directory (`~`), always creating a backup so you can roll back.
-
----
-
-## What changes
+## Everything it does
 
 ### Start menu
 
-![Start menu](docs/img/menu.gif)
+![Start menu with search](docs/img/menu.webp)
 
-The Start button and the `Super` (Windows) and `Super+S` keys open a menu with quick search and application access. `Ctrl+Alt+Delete` opens the power menu. If you prefer keeping the original XFCE menu, pass `--sem-menu` when installing.
+- Opens with the **Win** key, **Win+S** or the taskbar button. It is ready from login, so it shows up almost instantly.
+- **Search as you type:** apps, settings pages and recent files. It ignores accents and offers a web search when nothing matches.
+- **Pinned apps:** pin and unpin with a right-click.
+- **Recommended:** the last files you opened (can be turned off).
+- **All apps** in a list, with newly installed ones appearing on their own.
+- Account picture and name, plus a power button with lock, suspend, restart and shut down.
 
 ### File Explorer
 
-![File Explorer](docs/img/explorador.gif)
+![File Explorer](docs/img/explorador.webp)
 
-The **This PC** (*Este Computador*) view (also opened with `Super+E`) shows main folders and free disk space. Thunar stays installed as a fallback and can still be launched with the `thunar` command.
+- **This PC** with your main folders and the free space on each drive. Opens with **Win+E**.
+- **Tabs**, clickable path, side panel and search inside the folder.
+- **Details or icons** in medium, large and extra large, with image thumbnails.
+- Copy, cut, paste, rename and delete with the usual shortcuts, and **Ctrl+Z to undo**.
+- Progress window for copies, and a **replace or skip** prompt when a file already exists.
+- **Recycle Bin** with restore and empty.
+- Right-click menu with **Open with**, **Compress**, **Extract All**, **Copy as path** and **Properties** with a security tab.
+- USB sticks and external drives with an eject button.
+- Familiar file type names and Brazilian date format.
 
-### Installing Windows programs
+### Settings
 
-![Installing a Windows program](docs/img/instalar.gif)
+![Settings](docs/img/configuracoes.webp)
 
-When you double-click an `.exe` or `.msi` file, the launcher checks the real file type, shows a Windows-style security prompt for downloaded files, and opens the program through Wine in an isolated prefix — no terminal commands required.
+A Windows-style app with search, so you do not have to hunt for options scattered around Linux:
 
-### Feature overview
-
-| Feature | What it provides |
+| Category | What you can adjust |
 | --- | --- |
-| Panel and taskbar | Bottom taskbar with Start button, search, Explorer, default browser, Settings, open windows, tray, audio, power, and clock |
-| Start and power menus | Custom menu (`win11-start`) with search; power menu on `Ctrl+Alt+Delete` |
-| Explorer and "This PC" | Details view, `dd/mm/yyyy hh:mm` dates, free disk space, and right-click actions |
-| Screenshots | `Print` / `Super+Shift+S` (region), `Alt+Print` (window), `Super+Print` / `Shift+Print` (full screen) |
-| Theme and terminal | `Win11-Light` theme for GTK 3 and window borders, tap-to-click touchpad, tuned terminal |
-| Windows programs (optional) | Support for `.exe`, `.msi`, `.bat`, and `.lnk` via Wine, plus `.deb`, `.AppImage`, and `.flatpakref` |
-| Optimizations (optional) | Compressed memory (`zswap` with `lz4`), recommended Chrome/Chromium policies, and Firefox AV1 adjustment |
-| System screens (optional) | Boot (Plymouth) and login/lock (Slick Greeter) themes with backup and rollback |
-| Laser (optional) | AI chat inside Rayforge for laser-cutting projects |
+| **System** | Display, brightness and multiple monitors; output sound, microphone and per-app volume; notifications and Do Not Disturb; power, lid and battery health; storage and cleanup; window snapping and workspaces |
+| **Bluetooth and devices** | Device pairing; printers, scanners and print queue; mouse; touchpad; keyboard; USB sticks and auto-open |
+| **Network and internet** | Wi-Fi and saved networks; wired; IP and DNS; airplane mode; hotspot; VPN; firewall; network diagnostics |
+| **Personalization** | Wallpaper; light or dark theme; icons and pointer; taskbar size and alignment; Start menu; lock screen; fonts |
+| **Apps** | Installed programs, default apps and store |
+| **Accounts** | Picture, password and accounts for other people at home |
+| **Time and language** | Automatic clock, time zone, language and formats |
+| **Accessibility** | Larger text, high contrast, magnifier and on-screen keyboard |
+| **Update** | System updates and drivers |
+| **About** | Your computer's actual specs |
+
+### Taskbar and windows
+
+- Start button, search, Explorer, browsers and Settings always at hand.
+- Open windows grouped by app, tray, sound, battery, clock and notifications.
+- Icons **on the left or centered**, with adjustable height and auto-hide.
+- Window buttons on the right, snapping at the screen edges and **Alt+Tab** previews.
+- Touchpad **tap to click**, already on.
+
+### Windows programs
+
+| Prompt before opening | Programs and Features |
+| --- | --- |
+| ![Prompt when opening an .exe](docs/img/abrir-exe.webp) | ![Programs and Features](docs/img/programas.webp) |
+
+- **`.exe`, `.msi`, `.bat` and `.lnk`** with a double-click, through Wine, no terminal needed.
+- Checks the file by its content, not just its name, and **asks for confirmation for anything from outside**.
+- Also handles **`.deb`, `.AppImage` and `.flatpakref`**.
+- Creates clean shortcuts with the program's own icon.
+- Explains when something will not work: drivers, antivirus, 16-bit programs or missing .NET.
+- **Programs and Features** lists and uninstalls Linux and Windows programs in one place, checking first whether removal is safe.
+
+### The little things you would miss
+
+| Emoji panel | Power options |
+| --- | --- |
+| ![Emoji panel](docs/img/emoji.webp) | ![Power options](docs/img/energia.webp) |
+
+- **Win+V:** clipboard history, cleared when you log out.
+- **Win+.** (period): emojis with search in Portuguese.
+- **LibreOffice with a ribbon**, saving as `.docx`, `.xlsx` and `.pptx`.
+- **Restore points** for your settings, taking almost no disk space.
+- **Num Lock** that turns on by itself only when an external keyboard with a number pad is connected.
+- Matching **boot and login** screens.
+- AI chat for **laser cutting** in Rayforge (separate, optional module).
+
+### Keyboard shortcuts
+
+| Shortcut | What it does |
+| --- | --- |
+| **Win** or **Win+S** | Start menu and search |
+| **Win+E** | This PC |
+| **Win+V** | Clipboard history |
+| **Win+.** | Emojis |
+| **Win+Shift+S** or **Print** | Capture part of the screen |
+| **Alt+Print** | Capture the window |
+| **Win+Print** or **Shift+Print** | Capture the whole screen |
+| **Ctrl+Shift+Esc** | Task Manager |
+| **Ctrl+Alt+Delete** | Power options |
+
+*Windows programs, everyday extras, optimizations, boot screens and laser are optional parts: you choose what to install.*
 
 ---
 
@@ -95,6 +164,8 @@ The numbers below were measured on the reference laptop (Celeron N3350, 3.6 GB R
 
 | Measurement | Value | How it was measured |
 | --- | --- | --- |
+| Opening the Start menu | **0.11 s** on average (previously about 1 s) | Average of 5 openings |
+| Start menu while idle | **32 MB**, no CPU use | Real memory (PSS) |
 | Window manager (`xfwm4`) | **76 MB** | Real memory (PSS) |
 | Full panel (`xfce4-panel` + items) | **about 70 MB** | Real memory (PSS) |
 | Desktop (`xfdesktop`) | **24 MB** | Real memory (PSS) |
@@ -254,7 +325,7 @@ bash laser/remover-laser.sh
 - **Administrator steps kept separate:** `winapps/preparar-programas.sh`, `melhorias/preparar-melhorias.sh`, `otimizar/otimizar-sistema.sh`, and `sistema/instalar-sistema.sh` are isolated and explicit.
 - **`apt` safety guard:** `winapps/preparar-programas.sh` only uses already-configured repositories and aborts if the installation would remove any existing package.
 - **Wine is not a security sandbox:** even with `Z:` removed, a malicious Windows program can still access files in `Downloads`, `Documents`, and `Desktop`. Only run programs you trust.
-- **Checks before launching:** `win11-abrir-programa` detects real file types using magic bytes, shows a security prompt for installers and files in `Downloads`, and never uses `shell=True`.
+- **Checks before launching:** `win11-abrir-programa` detects real file types using magic bytes, asks for confirmation for any program from outside the Wine prefix, and never uses `shell=True`.
 - **No telemetry:** the main scripts do not send any data over the network.
 - **Security issues:** do not open a public issue; use **Security > Report a vulnerability** on GitHub.
 
