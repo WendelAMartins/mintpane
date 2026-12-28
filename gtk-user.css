@@ -1,0 +1,164 @@
+/* inicio win11 */
+/* Windows 11 Light Taskbar, Desktop Icons & Whisker Menu (GTK 3.24, ultra-lightweight) */
+
+/* Taskbar panel */
+.xfce4-panel.panel {
+    background-color: #f3f3f3;
+    border: none;
+    color: #1f1f1f;
+    box-shadow: none;
+}
+
+/* Taskbar buttons (Start, launchers, running apps, tray) - 40px */
+.xfce4-panel button,
+#launcher-@ID_INICIO@ button {
+    min-width: 0;
+    min-height: 0;
+    margin: 2px 0;
+    padding: 0;
+    border: none;
+    border-radius: 6px;
+    background-color: transparent;
+    color: #1f1f1f;
+    box-shadow: none;
+}
+
+.xfce4-panel button:hover,
+#launcher-@ID_INICIO@ button:hover {
+    background-color: rgba(255, 255, 255, 0.72);
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.05);
+}
+
+.xfce4-panel button:active,
+.xfce4-panel button:checked,
+#launcher-@ID_INICIO@ button:active,
+#launcher-@ID_INICIO@ button:checked {
+    background-color: rgba(255, 255, 255, 0.85);
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.06);
+}
+
+/* Running apps indicator (short centered Windows 11 pill) */
+.xfce4-panel .tasklist button,
+#tasklist-@ID_TASKLIST@ button {
+    min-width: 0;
+    min-height: 0;
+    margin: 2px 0;
+    padding: 0;
+    border-radius: 6px;
+    background-color: transparent;
+    background-image: linear-gradient(rgba(0, 0, 0, 0.35), rgba(0, 0, 0, 0.35));
+    background-size: 6px 3px;
+    background-position: center bottom;
+    background-repeat: no-repeat;
+}
+
+.xfce4-panel .tasklist button:hover,
+#tasklist-@ID_TASKLIST@ button:hover {
+    background-color: rgba(255, 255, 255, 0.72);
+}
+
+.xfce4-panel .tasklist button:checked,
+#tasklist-@ID_TASKLIST@ button:checked {
+    background-color: rgba(255, 255, 255, 0.88);
+    background-image: linear-gradient(#0067c0, #0067c0);
+    background-size: 16px 3px;
+    background-position: center bottom;
+    background-repeat: no-repeat;
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.05);
+}
+
+/* Clock (right edge spacing; position controlled by expanding separator in xfce4-panel) */
+#clock-@ID_CLOCK@,
+#clock-button {
+    min-height: 40px;
+    padding: 0 10px 0 8px;
+    color: #1f1f1f;
+    font-weight: 400;
+}
+
+/* Show desktop thin edge button */
+#showdesktop-@ID_SHOWDESKTOP@ button {
+    min-width: 8px;
+    min-height: 28px;
+    margin: 6px 0;
+    padding: 0;
+    border-radius: 0;
+    border-left: 1px solid rgba(0, 0, 0, 0.14);
+}
+
+#showdesktop-@ID_SHOWDESKTOP@ button:hover {
+    background-color: rgba(0, 103, 192, 0.18);
+    box-shadow: none;
+}
+
+/* Desktop icon labels (white text with legible shadow) */
+XfdesktopIconView.view {
+    background-color: transparent;
+    color: #ffffff;
+    border-radius: 6px;
+    font-weight: 600;
+    /* nomes inteiros, em mais de uma linha, sem "..." */
+    -XfdesktopIconView-ellipsize-icon-labels: 0;
+    -XfdesktopIconView-cell-text-width-proportion: 2.4;
+    /* contorno escuro: legivel tanto em fundo claro quanto escuro */
+    text-shadow: 1px 0 1px #000, -1px 0 1px #000, 0 1px 1px #000, 0 -1px 1px #000, 0 1px 4px rgba(0, 0, 0, 0.9);
+}
+
+XfdesktopIconView.view:hover {
+    background-color: rgba(255, 255, 255, 0.18);
+}
+
+XfdesktopIconView.view:selected,
+XfdesktopIconView.view:active {
+    background-color: rgba(0, 103, 192, 0.45);
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    border-radius: 6px;
+    color: #ffffff;
+}
+
+/* Whisker Menu (Windows 11 Start Menu look) */
+#whiskermenu-window {
+    background-color: rgba(242, 245, 249, 0.98);
+    color: #1f1f1f;
+    border: 1px solid rgba(0, 0, 0, 0.12);
+    border-radius: 12px;
+}
+
+#whiskermenu-window entry {
+    border-radius: 18px;
+    border: 1px solid rgba(0, 0, 0, 0.12);
+    border-bottom: 2px solid #0067c0;
+    background-color: #ffffff;
+    color: #1f1f1f;
+    padding: 6px 12px;
+}
+
+#whiskermenu-window treeview,
+#whiskermenu-window iconview {
+    background-color: transparent;
+    border-radius: 8px;
+}
+
+#whiskermenu-window button {
+    color: #1f1f1f;
+    background-color: transparent;
+    border-radius: 8px;
+    padding: 4px 8px;
+}
+
+#whiskermenu-window button:hover {
+    background-color: rgba(0, 0, 0, 0.06);
+}
+
+#whiskermenu-window button:disabled,
+#whiskermenu-window button:disabled image {
+    opacity: 0.85;
+    color: #202020;
+}
+
+#whiskermenu-window image {
+    opacity: 1.0;
+    color: #1f1f1f;
+    -gtk-icon-style: regular;
+}
+/* fim win11 */

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Configurações
+Name[pt_BR]=Configurações
+Comment=Sistema, Tela, Som, Rede, Personalização, Aplicativos e Contas
+Comment[pt_BR]=Sistema, Tela, Som, Rede, Personalização, Aplicativos e Contas
+Exec=@HOME@/.local/bin/win11-settings
+Icon=preferences-system
+Terminal=false
+Categories=Settings;System;
+Keywords=configurações;painel;controle;tela;usuário;papel de parede;desinstalar;som;rede;bluetooth;

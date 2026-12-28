@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Este Computador
+Name[pt_BR]=Este Computador
+Comment=Abrir discos, pastas e dispositivos conectados
+Comment[pt_BR]=Abrir discos, pastas e dispositivos conectados
+Exec=@HOME@/.local/bin/win11-este-computador
+Icon=computer
+Terminal=false
+Categories=System;FileManager;
+Keywords=computador;disco;arquivos;pastas;explorer;

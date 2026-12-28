@@ -1,0 +1,785 @@
+#!/usr/bin/env python3
+"""
+Seletor de emojis estilo Windows 11 (Win+.) em GTK 3.
+- 360x420 perto do ponteiro (ou centro)
+- Dados do GTK GResource em português (pt.gresource), com reserva en.gresource / emoji-test.txt
+- Criação incremental (GLib.idle_add) só da categoria visível
+- Recentes (máx 24) em ~/.local/share/win11-emoji/recentes.json
+- Ao escolher: copia, fecha, devolve foco à janela anterior e cola com Ctrl+V
+  (ou Ctrl+Shift+V em terminais) via XTest por ctypes.
+- Mantém a área de transferência viva tempo suficiente para colar.
+- Segunda chamada fecha a instância aberta.
+"""
+import ctypes
+import json
+import os
+import signal
+import sys
+import tempfile
+import unicodedata
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gtk, Gdk, Gio, GLib
+
+WIDTH = 360
+HEIGHT = 420
+COLS = 7
+MAX_RECENTES = 24
+RECENTES_PATH = os.path.expanduser("~/.local/share/win11-emoji/recentes.json")
+PID_PATH = os.path.join(
+    os.environ.get("XDG_RUNTIME_DIR") or os.path.expanduser("~/.cache"),
+    "win11-emoji.pid",
+)
+
+PT_GRESOURCE = "/usr/share/gtk-3.0/emoji/pt.gresource"
+PT_DATA_PATH = "/org/gtk/libgtk/emoji/pt.data"
+EN_GRESOURCE = "/usr/share/gtk-3.0/emoji/en.gresource"
+EN_DATA_PATH = "/org/gtk/libgtk/emoji/en.data"
+EMOJI_TEST_PATHS = (
+    "/usr/share/unicode/emoji/emoji-test.txt",
+    "/usr/share/unicode-emoji/emoji-test.txt",
+)
+
+CATEGORIAS_NOMES = [
+    ("recentes", "🕓", "Recentes"),
+    (0, "😀", "Rostos"),
+    (1, "👋", "Pessoas"),
+    (2, "🧩", "Componentes"),
+    (3, "🐶", "Animais"),
+    (4, "🍔", "Comida"),
+    (5, "🚗", "Viagens"),
+    (6, "⚽", "Atividades"),
+    (7, "💡", "Objetos"),
+    (8, "❤️", "Símbolos"),
+    (9, "🏁", "Bandeiras"),
+]
+
+# Mapeamento de grupos do emoji-test.txt para índices numéricos
+_EMOJI_TEST_GROUPS = {
+    "smileys & emotion": 0,
+    "people & body": 1,
+    "component": 2,
+    "animals & nature": 3,
+    "food & drink": 4,
+    "travel & places": 5,
+    "activities": 6,
+    "objects": 7,
+    "symbols": 8,
+    "flags": 9,
+}
+
+CSS = b"""
+window.win11-emoji-win {
+    background-color: #f3f3f3;
+    border: 1px solid #d4d4d4;
+    border-radius: 8px;
+}
+entry.emoji-search {
+    background-color: #ffffff;
+    border: 1px solid #d4d4d4;
+    border-bottom: 1px solid #8a8a8a;
+    border-radius: 4px;
+    padding: 5px 8px;
+    font-size: 13px;
+}
+entry.emoji-search:focus {
+    border-bottom: 2px solid #0067c0;
+}
+button.emoji-cat {
+    background: transparent;
+    border: none;
+    border-radius: 4px;
+    padding: 4px 5px;
+    font-size: 15px;
+    min-width: 28px;
+    min-height: 28px;
+}
+button.emoji-cat:hover {
+    background-color: #e5e5e5;
+}
+button.emoji-cat.active {
+    background-color: #ffffff;
+    border-bottom: 2px solid #0067c0;
+}
+button.emoji-btn {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    padding: 2px;
+    font-size: 20px;
+    min-width: 40px;
+    min-height: 40px;
+}
+button.emoji-btn:hover,
+button.emoji-btn:focus {
+    background-color: #e8f0fa;
+    border-color: #0067c0;
+}
+.emoji-cat-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: #5f5f5f;
+}
+"""
+
+TERMINAL_CLASSES = (
+    "terminal",
+    "xterm",
+    "konsole",
+    "alacritty",
+    "kitty",
+    "tilix",
+    "urxvt",
+    "rxvt",
+    "terminator",
+    "wezterm",
+    "foot",
+    "st-256color",
+)
+
+# X11 constants
+XK_Control_L = 0xFFE3
+XK_Shift_L = 0xFFE1
+XK_v = 0x0076
+RevertToParent = 2
+CurrentTime = 0
+SubstructureRedirectMask = 1 << 20
+SubstructureNotifyMask = 1 << 19
+ClientMessage = 33
+
+
+class _XClassHint(ctypes.Structure):
+    _fields_ = [
+        # void* e nao char*: com char* o ctypes devolve uma copia e XFree abortaria
+        ("res_name", ctypes.c_void_p),
+        ("res_class", ctypes.c_void_p),
+    ]
+
+
+class _XClientMessageEvent(ctypes.Structure):
+    _fields_ = [
+        ("type", ctypes.c_int),
+        ("serial", ctypes.c_ulong),
+        ("send_event", ctypes.c_int),
+        ("display", ctypes.c_void_p),
+        ("window", ctypes.c_ulong),
+        ("message_type", ctypes.c_ulong),
+        ("format", ctypes.c_int),
+        ("data_l", ctypes.c_long * 5),
+        ("_resto", ctypes.c_long * 24),  # XEvent completo tem 192 bytes
+    ]
+
+
+class _X11Helper:
+    """Wrapper leve em ctypes para capturar/restaurar foco e enviar Ctrl+V via XTest."""
+
+    def __init__(self):
+        self.libx11 = None
+        self.libxtst = None
+        self.dpy = None
+        try:
+            self.libx11 = ctypes.CDLL("libX11.so.6")
+            self.libxtst = ctypes.CDLL("libXtst.so.6")
+            self._setup_signatures()
+            self.dpy = self.libx11.XOpenDisplay(None)
+            # A janela anterior pode fechar no meio: BadWindow nao pode encerrar
+            # o programa, que ainda guarda a area de transferencia.
+            self._ao_erro = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(lambda *_: 0)
+            self.libx11.XSetErrorHandler.argtypes = [ctypes.c_void_p]
+            self.libx11.XSetErrorHandler.restype = ctypes.c_void_p
+            self.libx11.XSetErrorHandler(ctypes.cast(self._ao_erro, ctypes.c_void_p))
+        except OSError:
+            self.dpy = None
+
+    def _setup_signatures(self):
+        x = self.libx11
+        x.XOpenDisplay.argtypes = [ctypes.c_char_p]
+        x.XOpenDisplay.restype = ctypes.c_void_p
+        x.XCloseDisplay.argtypes = [ctypes.c_void_p]
+        x.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+        x.XDefaultRootWindow.restype = ctypes.c_ulong
+        x.XGetInputFocus.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_int)]
+        x.XSetInputFocus.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
+        x.XGetClassHint.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(_XClassHint)]
+        x.XGetClassHint.restype = ctypes.c_int
+        x.XFree.argtypes = [ctypes.c_void_p]
+        x.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+        x.XInternAtom.restype = ctypes.c_ulong
+        x.XSendEvent.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_long, ctypes.c_void_p]
+        x.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        x.XKeysymToKeycode.restype = ctypes.c_ubyte
+        x.XFlush.argtypes = [ctypes.c_void_p]
+        x.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        x.XQueryTree.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_ulong,
+            ctypes.POINTER(ctypes.c_ulong),
+            ctypes.POINTER(ctypes.c_ulong),
+            ctypes.POINTER(ctypes.POINTER(ctypes.c_ulong)),
+            ctypes.POINTER(ctypes.c_uint),
+        ]
+        x.XQueryTree.restype = ctypes.c_int
+
+        t = self.libxtst
+        t.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
+        t.XTestFakeKeyEvent.restype = ctypes.c_int
+
+    def get_active_window(self):
+        if not self.dpy:
+            return 0
+        win = ctypes.c_ulong(0)
+        revert = ctypes.c_int(0)
+        self.libx11.XGetInputFocus(self.dpy, ctypes.byref(win), ctypes.byref(revert))
+        return int(win.value)
+
+    def _window_class_lower(self, win):
+        if not self.dpy or not win:
+            return ""
+        root = ctypes.c_ulong(0)
+        parent = ctypes.c_ulong(0)
+        children = ctypes.POINTER(ctypes.c_ulong)()
+        nchildren = ctypes.c_uint(0)
+        cur = win
+        for _ in range(6):
+            if not cur:
+                break
+            hint = _XClassHint()
+            if self.libx11.XGetClassHint(self.dpy, cur, ctypes.byref(hint)):
+                parts = []
+                for ptr in (hint.res_name, hint.res_class):
+                    if ptr:
+                        parts.append(ctypes.string_at(ptr).decode("utf-8", errors="ignore"))
+                        self.libx11.XFree(ptr)
+                joined = " ".join(parts).strip().lower()
+                if joined:
+                    return joined
+            if self.libx11.XQueryTree(
+                self.dpy, cur, ctypes.byref(root), ctypes.byref(parent),
+                ctypes.byref(children), ctypes.byref(nchildren)
+            ):
+                if children:
+                    self.libx11.XFree(ctypes.cast(children, ctypes.c_void_p))
+                    children = ctypes.POINTER(ctypes.c_ulong)()
+                if parent.value == root.value or parent.value == 0:
+                    break
+                cur = int(parent.value)
+            else:
+                break
+        return ""
+
+    def is_terminal(self, win):
+        wm_class = self._window_class_lower(win)
+        return any(tok in wm_class for tok in TERMINAL_CLASSES)
+
+    def focus_window(self, win):
+        if not self.dpy or not win:
+            return
+        try:
+            root = self.libx11.XDefaultRootWindow(self.dpy)
+            atom = self.libx11.XInternAtom(self.dpy, b"_NET_ACTIVE_WINDOW", 0)
+            if atom:
+                ev = _XClientMessageEvent()
+                ev.type = ClientMessage
+                ev.window = win
+                ev.message_type = atom
+                ev.format = 32
+                ev.data_l[0] = 1
+                ev.data_l[1] = CurrentTime
+                ev.data_l[2] = 0
+                self.libx11.XSendEvent(
+                    self.dpy,
+                    root,
+                    0,
+                    SubstructureRedirectMask | SubstructureNotifyMask,
+                    ctypes.byref(ev),
+                )
+            self.libx11.XSetInputFocus(self.dpy, win, RevertToParent, CurrentTime)
+            self.libx11.XSync(self.dpy, 0)
+        except Exception:
+            pass
+
+    def send_paste(self, use_shift=False):
+        if not self.dpy:
+            return
+        try:
+            ctrl_kc = self.libx11.XKeysymToKeycode(self.dpy, XK_Control_L)
+            shift_kc = self.libx11.XKeysymToKeycode(self.dpy, XK_Shift_L)
+            v_kc = self.libx11.XKeysymToKeycode(self.dpy, XK_v)
+            if not ctrl_kc or not v_kc:
+                return
+            self.libxtst.XTestFakeKeyEvent(self.dpy, ctrl_kc, 1, CurrentTime)
+            if use_shift and shift_kc:
+                self.libxtst.XTestFakeKeyEvent(self.dpy, shift_kc, 1, CurrentTime)
+            self.libxtst.XTestFakeKeyEvent(self.dpy, v_kc, 1, CurrentTime)
+            self.libxtst.XTestFakeKeyEvent(self.dpy, v_kc, 0, CurrentTime)
+            if use_shift and shift_kc:
+                self.libxtst.XTestFakeKeyEvent(self.dpy, shift_kc, 0, CurrentTime)
+            self.libxtst.XTestFakeKeyEvent(self.dpy, ctrl_kc, 0, CurrentTime)
+            self.libx11.XFlush(self.dpy)
+        except Exception:
+            pass
+
+    def close(self):
+        if self.dpy and self.libx11:
+            try:
+                self.libx11.XCloseDisplay(self.dpy)
+            except Exception:
+                pass
+            self.dpy = None
+
+
+def _sem_acento(texto):
+    dec = unicodedata.normalize("NFD", texto.lower())
+    return "".join(c for c in dec if not unicodedata.combining(c))
+
+
+def _carregar_recentes():
+    if not os.path.isfile(RECENTES_PATH):
+        return []
+    try:
+        with open(RECENTES_PATH, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        if isinstance(data, list):
+            return [str(x) for x in data if x][:MAX_RECENTES]
+    except (OSError, ValueError):
+        pass
+    return []
+
+
+def _salvar_recentes(lista):
+    parent = os.path.dirname(RECENTES_PATH)
+    os.makedirs(parent, mode=0o700, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix=".rec-", suffix=".tmp", dir=parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(lista[:MAX_RECENTES], fh, ensure_ascii=False)
+        os.chmod(tmp_path, 0o600)
+        os.replace(tmp_path, RECENTES_PATH)
+    except Exception:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+
+
+def _carregar_gresource(gresource_path, data_path):
+    if not os.path.isfile(gresource_path):
+        return []
+    try:
+        res = Gio.Resource.load(gresource_path)
+        bytes_obj = res.lookup_data(data_path, Gio.ResourceLookupFlags.NONE)
+        vtype = GLib.VariantType.new("a(ausasu)")
+        variant = GLib.Variant.new_from_bytes(vtype, bytes_obj, True)
+        unpacked = variant.unpack()
+    except Exception:
+        return []
+
+    itens = []
+    for codepoints, nome, keywords, grupo in unpacked:
+        # Codepoint 0 marca lugar do modificador de tom de pele — omitir
+        cps = [cp for cp in codepoints if cp and cp != 0]
+        if not cps:
+            continue
+        try:
+            char = "".join(chr(cp) for cp in cps)
+        except ValueError:
+            continue
+        nome_str = str(nome or "").strip()
+        kw_str = " ".join(str(k) for k in (keywords or [])).strip()
+        busca = _sem_acento(f"{nome_str} {kw_str}")
+        itens.append((char, nome_str, busca, int(grupo)))
+    return itens
+
+
+def _carregar_emoji_test():
+    for path in EMOJI_TEST_PATHS:
+        if not os.path.isfile(path):
+            continue
+        itens = []
+        grupo_atual = 0
+        try:
+            with open(path, "r", encoding="utf-8", errors="ignore") as fh:
+                for linha in fh:
+                    if linha.startswith("# group:"):
+                        gname = linha.split(":", 1)[1].strip().lower()
+                        grupo_atual = _EMOJI_TEST_GROUPS.get(gname, 0)
+                        continue
+                    if not linha or linha.startswith("#") or "; fully-qualified" not in linha:
+                        continue
+                    parts = linha.split(";", 1)
+                    if len(parts) < 2:
+                        continue
+                    cp_hex = parts[0].strip().split()
+                    try:
+                        char = "".join(chr(int(h, 16)) for h in cp_hex if int(h, 16) != 0)
+                    except ValueError:
+                        continue
+                    nome = ""
+                    if "#" in parts[1]:
+                        comment = parts[1].split("#", 1)[1].strip()
+                        tokens = comment.split(" ", 2)
+                        nome = tokens[2].strip() if len(tokens) >= 3 else comment
+                    itens.append((char, nome, _sem_acento(nome), grupo_atual))
+        except OSError:
+            continue
+        if itens:
+            return itens
+    return []
+
+
+def carregar_emojis():
+    itens = _carregar_gresource(PT_GRESOURCE, PT_DATA_PATH)
+    if itens:
+        return itens
+    itens = _carregar_gresource(EN_GRESOURCE, EN_DATA_PATH)
+    if itens:
+        return itens
+    return _carregar_emoji_test()
+
+
+def _toggle_instancia_existente():
+    """Se já houver instância ativa, envia SIGTERM para fechá-la e retorna True."""
+    os.makedirs(os.path.dirname(PID_PATH), exist_ok=True)
+    if os.path.isfile(PID_PATH):
+        try:
+            with open(PID_PATH, "r", encoding="utf-8") as fh:
+                pid = int(fh.read().strip())
+            if pid > 0 and pid != os.getpid():
+                # Confirma que é realmente o processo win11-emoji
+                cmd_path = f"/proc/{pid}/cmdline"
+                if os.path.isfile(cmd_path):
+                    with open(cmd_path, "rb") as cf:
+                        cmdline = cf.read().decode("utf-8", errors="ignore")
+                    if "win11-emoji" in cmdline:
+                        os.kill(pid, signal.SIGTERM)
+                        return True
+        except (OSError, ValueError):
+            pass
+    try:
+        with open(PID_PATH, "w", encoding="utf-8") as fh:
+            fh.write(str(os.getpid()))
+    except OSError:
+        pass
+    return False
+
+
+def _limpar_pid():
+    try:
+        if os.path.isfile(PID_PATH):
+            with open(PID_PATH, "r", encoding="utf-8") as fh:
+                pid = int(fh.read().strip())
+            if pid == os.getpid():
+                os.remove(PID_PATH)
+    except (OSError, ValueError):
+        pass
+
+
+class EmojiWindow(Gtk.Window):
+    def __init__(self, x11, target_win):
+        super().__init__(title="Emojis")
+        self.x11 = x11
+        self.target_win = target_win
+        self.emojis = carregar_emojis()
+        self.recentes = _carregar_recentes()
+        self._por_char = {e[0]: e for e in self.emojis}
+        self._cat_atual = "recentes" if self.recentes else 0
+        self._idle_id = None
+        self._fila = []
+        self._botoes = []
+        self._escolhido = False
+        self._fechando = False
+        self._cat_btns = {}
+
+        self.set_default_size(WIDTH, HEIGHT)
+        self.set_size_request(WIDTH, HEIGHT)
+        self.set_resizable(False)
+        self.set_decorated(False)
+        self.set_skip_taskbar_hint(True)
+        self.set_keep_above(True)
+        self.set_type_hint(Gdk.WindowTypeHint.DIALOG)
+        self.get_style_context().add_class("win11-emoji-win")
+
+        prov = Gtk.CssProvider()
+        prov.load_from_data(CSS)
+        screen = Gdk.Screen.get_default()
+        if screen is not None:
+            Gtk.StyleContext.add_provider_for_screen(
+                screen, prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+            )
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        root.set_margin_start(10)
+        root.set_margin_end(10)
+        root.set_margin_top(10)
+        root.set_margin_bottom(10)
+        self.add(root)
+
+        # Barra de busca
+        self.search = Gtk.SearchEntry()
+        self.search.get_style_context().add_class("emoji-search")
+        self.search.set_placeholder_text("Buscar emoji...")
+        self.search.connect("search-changed", self._on_search_changed)
+        self.search.connect("key-press-event", self._on_search_key)
+        root.pack_start(self.search, False, False, 0)
+
+        # Barra de categorias
+        cat_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+        for cat_id, icone, dica in CATEGORIAS_NOMES:
+            b = Gtk.Button(label=icone)
+            b.get_style_context().add_class("emoji-cat")
+            b.set_tooltip_text(dica)
+            b.connect("clicked", self._on_cat_click, cat_id)
+            cat_bar.pack_start(b, True, True, 0)
+            self._cat_btns[cat_id] = b
+        root.pack_start(cat_bar, False, False, 0)
+
+        # Título da categoria
+        self.cat_title = Gtk.Label(xalign=0)
+        self.cat_title.get_style_context().add_class("emoji-cat-title")
+        root.pack_start(self.cat_title, False, False, 0)
+
+        # Grade rolável
+        self.scroll = Gtk.ScrolledWindow()
+        self.scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.grid = Gtk.Grid()
+        self.grid.set_row_spacing(2)
+        self.grid.set_column_spacing(2)
+        self.grid.set_column_homogeneous(True)
+        self.scroll.add(self.grid)
+        root.pack_start(self.scroll, True, True, 0)
+
+        self.connect("key-press-event", self._on_key_press)
+        self.connect("focus-out-event", self._on_focus_out)
+        self.connect("destroy", self._on_destroy)
+
+        self._posicionar_perto_do_ponteiro()
+        self._atualizar_lista()
+
+    def _posicionar_perto_do_ponteiro(self):
+        try:
+            display = Gdk.Display.get_default()
+            seat = display.get_default_seat()
+            pointer = seat.get_pointer()
+            screen, px, py = pointer.get_position()
+            mon = display.get_monitor_at_point(px, py)
+            geo = mon.get_geometry() if mon else None
+            if geo:
+                x = max(geo.x + 8, min(px + 8, geo.x + geo.width - WIDTH - 8))
+                y = max(geo.y + 8, min(py + 12, geo.y + geo.height - HEIGHT - 8))
+                self.move(x, y)
+                return
+        except Exception:
+            pass
+        self.set_position(Gtk.WindowPosition.CENTER)
+
+    def _cancelar_idle(self):
+        if self._idle_id is not None:
+            GLib.source_remove(self._idle_id)
+            self._idle_id = None
+
+    def _atualizar_botoes_cat(self):
+        for cid, btn in self._cat_btns.items():
+            ctx = btn.get_style_context()
+            if cid == self._cat_atual:
+                ctx.add_class("active")
+            else:
+                ctx.remove_class("active")
+
+    def _on_cat_click(self, _btn, cat_id):
+        self._cat_atual = cat_id
+        if self.search.get_text():
+            self.search.set_text("")
+        else:
+            self._atualizar_lista()
+
+    def _on_search_changed(self, _entry):
+        self._atualizar_lista()
+
+    def _on_search_key(self, _entry, event):
+        if event.keyval == Gdk.KEY_Down and self._botoes:
+            self._botoes[0].grab_focus()
+            return True
+        if event.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and self._botoes:
+            self._botoes[0].clicked()
+            return True
+        return False
+
+    def _on_key_press(self, _widget, event):
+        kv = event.keyval
+        if kv == Gdk.KEY_Escape:
+            self._fechar_sem_colar()
+            return True
+
+        foco = self.get_focus()
+        if foco in self._botoes:
+            idx = self._botoes.index(foco)
+            novo = None
+            if kv == Gdk.KEY_Right:
+                novo = min(len(self._botoes) - 1, idx + 1)
+            elif kv == Gdk.KEY_Left:
+                novo = max(0, idx - 1)
+            elif kv == Gdk.KEY_Down:
+                novo = min(len(self._botoes) - 1, idx + COLS)
+            elif kv == Gdk.KEY_Up:
+                if idx < COLS:
+                    self.search.grab_focus()
+                    return True
+                novo = idx - COLS
+            elif kv in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+                foco.clicked()
+                return True
+            if novo is not None:
+                self._botoes[novo].grab_focus()
+                return True
+        return False
+
+    def _on_focus_out(self, _widget, _event):
+        if not self._escolhido and not self._fechando:
+            GLib.idle_add(self._fechar_sem_colar)
+        return False
+
+    def _on_destroy(self, _widget):
+        self._cancelar_idle()
+        _limpar_pid()
+
+    def _fechar_sem_colar(self):
+        if self._fechando:
+            return False
+        self._fechando = True
+        self._cancelar_idle()
+        self.x11.close()
+        Gtk.main_quit()
+        return False
+
+    def _filtrar_itens(self):
+        q = self.search.get_text().strip().lower()
+        if q:
+            self.cat_title.set_text(f"Resultados para \"{q}\"")
+            termos = _sem_acento(q).split()
+            res = []
+            for e in self.emojis:
+                if all(t in e[2] for t in termos):
+                    res.append(e)
+                    if len(res) >= 140:
+                        break
+            return res
+
+        self._atualizar_botoes_cat()
+        if self._cat_atual == "recentes":
+            self.cat_title.set_text("Recentes")
+            return [self._por_char.get(ch, (ch, ch, "", -1)) for ch in self.recentes]
+
+        nome_cat = next((n for cid, _i, n in CATEGORIAS_NOMES if cid == self._cat_atual), "Emojis")
+        self.cat_title.set_text(nome_cat)
+        return [e for e in self.emojis if e[3] == self._cat_atual]
+
+    def _atualizar_lista(self):
+        self._cancelar_idle()
+        for child in self.grid.get_children():
+            self.grid.remove(child)
+        self._botoes = []
+        self._fila = self._filtrar_itens()
+        if not self._fila:
+            lbl = Gtk.Label(label="Nenhum emoji encontrado.")
+            lbl.set_margin_top(24)
+            self.grid.attach(lbl, 0, 0, COLS, 1)
+            lbl.show()
+            return
+        vadj = self.scroll.get_vadjustment()
+        if vadj is not None:
+            vadj.set_value(0)
+        self._idle_id = GLib.idle_add(self._criar_lote_botoes)
+
+    def _criar_lote_botoes(self):
+        if self._fechando or not self._fila:
+            self._idle_id = None
+            return False
+        lote = self._fila[:28]
+        self._fila = self._fila[28:]
+        base = len(self._botoes)
+        for i, (char, nome, _busca, _grp) in enumerate(lote):
+            pos = base + i
+            btn = Gtk.Button(label=char)
+            btn.get_style_context().add_class("emoji-btn")
+            if nome:
+                btn.set_tooltip_text(nome)
+            btn.connect("clicked", self._on_emoji_click, char)
+            self.grid.attach(btn, pos % COLS, pos // COLS, 1, 1)
+            btn.show()
+            self._botoes.append(btn)
+        if not self._fila:
+            self._idle_id = None
+            return False
+        return True
+
+    def _on_emoji_click(self, _btn, char):
+        if self._escolhido:
+            return
+        self._escolhido = True
+        self._fechando = True
+        self._cancelar_idle()
+
+        # Atualiza recentes
+        nova_lista = [char] + [c for c in self.recentes if c != char]
+        _salvar_recentes(nova_lista[:MAX_RECENTES])
+
+        # Copia para a área de transferência
+        cb = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+        cb.set_text(char, -1)
+        cb.store()
+
+        # Esconde a janela imediatamente e remove PID para permitir nova chamada
+        self.hide()
+        _limpar_pid()
+
+        # Devolve foco, cola com Ctrl+V (ou Ctrl+Shift+V em terminal)
+        def _colar():
+            self.x11.focus_window(self.target_win)
+            usar_shift = self.x11.is_terminal(self.target_win)
+            GLib.timeout_add(70, self._enviar_teclas, usar_shift)
+            return False
+
+        GLib.timeout_add(40, _colar)
+
+    def _enviar_teclas(self, usar_shift):
+        self.x11.send_paste(use_shift=usar_shift)
+        # Mantém o processo oculto vivo por 3 s para a área de transferência sobreviver à colagem
+        GLib.timeout_add(3000, self._encerrar_final)
+        return False
+
+    def _encerrar_final(self):
+        self.x11.close()
+        Gtk.main_quit()
+        return False
+
+
+def main():
+    if _toggle_instancia_existente():
+        return 0
+
+    def _encerrar(*_):
+        Gtk.main_quit()
+        return False
+
+    GLib.unix_signal_add(GLib.PRIORITY_HIGH, signal.SIGTERM, _encerrar)
+
+    x11 = _X11Helper()
+    target_win = x11.get_active_window()
+
+    win = EmojiWindow(x11, target_win)
+    win.show_all()
+    win.present()
+    win.search.grab_focus()
+    try:
+        Gtk.main()
+    finally:
+        _limpar_pid()
+        x11.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

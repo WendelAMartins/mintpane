@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""
+Liga o Num Lock no login SOMENTE se houver teclado externo com teclado numérico.
+Não fica residente em memória. Usa XkbLockModifiers via ctypes (libX11).
+"""
+import ctypes
+import sys
+
+# Códigos Linux input (linux/input-event-codes.h) para KEY_KP1..KEY_KP9
+KP_DIGITS = (71, 72, 73, 75, 76, 77, 79, 80, 81)
+
+# Palavras no nome que indicam botões, dispositivos virtuais ou teclados de hotkey
+IGNORAR_NOMES = (
+    "at translated set 2 keyboard",
+    "power button",
+    "sleep button",
+    "lid switch",
+    "video bus",
+    "hotkey",
+    "wireless radio",
+    "virtual",
+    "input-remapper",
+    "avrcp",
+    "consumer control",
+    "system control",
+    "headset",
+    "webcam",
+    "camera",
+    "wmi hotkeys",
+    "extra buttons",
+)
+
+BITS_PER_LONG = ctypes.sizeof(ctypes.c_ulong) * 8
+XKB_USE_CORE_KBD = 0x0100
+XK_NUM_LOCK = 0xFF7F
+
+
+def _tem_bit(key_bitmap_line, keycode):
+    """Interpreta B: KEY=<hex ...> do /proc/bus/input/devices (MSB primeiro)."""
+    partes = key_bitmap_line.strip().split()
+    if not partes:
+        return False
+    word_idx = keycode // BITS_PER_LONG
+    bit_idx = keycode % BITS_PER_LONG
+    if word_idx >= len(partes):
+        return False
+    # A lista é impressa do word mais significativo para o menos significativo
+    hex_word = partes[len(partes) - 1 - word_idx]
+    try:
+        val = int(hex_word, 16)
+    except ValueError:
+        return False
+    return bool(val & (1 << bit_idx))
+
+
+def _dispositivo_e_teclado_externo_com_numpad(bloco):
+    nome = ""
+    handlers = set()
+    barramento = ""
+    key_line = ""
+    for linha in bloco:
+        if linha.startswith("N: Name="):
+            nome = linha.split("=", 1)[1].strip().strip('"')
+        elif linha.startswith("I: Bus="):
+            barramento = linha.split("=", 1)[1].split()[0].lower()
+        elif linha.startswith("H: Handlers="):
+            handlers.update(linha.split("=", 1)[1].strip().split())
+        elif linha.startswith("B: KEY="):
+            key_line = linha.split("=", 1)[1].strip()
+
+    if "kbd" not in handlers or not key_line:
+        return False
+
+    # So USB (0003) ou Bluetooth (0005): teclado interno nunca conta
+    if barramento not in ("0003", "0005"):
+        return False
+
+    low = nome.lower()
+    if any(padrao in low for padrao in IGNORAR_NOMES):
+        return False
+
+    # Exige todas as teclas numéricas KEY_KP1..KEY_KP9
+    return all(_tem_bit(key_line, kc) for kc in KP_DIGITS)
+
+
+def tem_teclado_externo_com_numpad(proc_devices="/proc/bus/input/devices"):
+    try:
+        with open(proc_devices, "r", encoding="utf-8", errors="ignore") as fh:
+            conteudo = fh.read()
+    except OSError:
+        return False
+
+    bloco = []
+    for linha in conteudo.splitlines():
+        if not linha.strip():
+            if bloco and _dispositivo_e_teclado_externo_com_numpad(bloco):
+                return True
+            bloco = []
+        else:
+            bloco.append(linha)
+    if bloco and _dispositivo_e_teclado_externo_com_numpad(bloco):
+        return True
+    return False
+
+
+class _XModifierKeymap(ctypes.Structure):
+    _fields_ = [
+        ("max_keypermod", ctypes.c_int),
+        ("modifiermap", ctypes.POINTER(ctypes.c_ubyte)),
+    ]
+
+
+def _descobrir_mascara_numlock(libx11, dpy):
+    libx11.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+    libx11.XKeysymToKeycode.restype = ctypes.c_ubyte
+    libx11.XGetModifierMapping.argtypes = [ctypes.c_void_p]
+    libx11.XGetModifierMapping.restype = ctypes.POINTER(_XModifierKeymap)
+    libx11.XFreeModifiermap.argtypes = [ctypes.POINTER(_XModifierKeymap)]
+    libx11.XFreeModifiermap.restype = ctypes.c_int
+
+    numlock_kc = libx11.XKeysymToKeycode(dpy, XK_NUM_LOCK)
+    if not numlock_kc:
+        return 0
+
+    modmap = libx11.XGetModifierMapping(dpy)
+    if not modmap:
+        return 0
+
+    try:
+        max_kpm = modmap.contents.max_keypermod
+        keys = modmap.contents.modifiermap
+        for mod_idx in range(8):
+            for k in range(max_kpm):
+                if keys[mod_idx * max_kpm + k] == numlock_kc:
+                    return 1 << mod_idx
+    finally:
+        libx11.XFreeModifiermap(modmap)
+    return 0
+
+
+def ligar_numlock():
+    try:
+        libx11 = ctypes.CDLL("libX11.so.6")
+    except OSError:
+        return False
+
+    libx11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+    libx11.XOpenDisplay.restype = ctypes.c_void_p
+    libx11.XkbLockModifiers.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_uint,
+        ctypes.c_uint,
+        ctypes.c_uint,
+    ]
+    libx11.XkbLockModifiers.restype = ctypes.c_int
+    libx11.XFlush.argtypes = [ctypes.c_void_p]
+    libx11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+
+    dpy = libx11.XOpenDisplay(None)
+    if not dpy:
+        return False
+
+    try:
+        mask = _descobrir_mascara_numlock(libx11, dpy)
+        if not mask:
+            # Mod2Mask padrão no X11 caso o mapa não informe
+            mask = 1 << 4
+        ok = bool(libx11.XkbLockModifiers(dpy, XKB_USE_CORE_KBD, mask, mask))
+        libx11.XFlush(dpy)
+        return ok
+    finally:
+        libx11.XCloseDisplay(dpy)
+
+
+def main():
+    if tem_teclado_externo_com_numpad():
+        ligar_numlock()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

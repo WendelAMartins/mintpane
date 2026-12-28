@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Lancador minimo do Menu Iniciar estilo Windows 11 (permite cache .pyc)."""
+
+import os
+import sys
+
+
+def _find_lib_dir() -> str:
+    env_dir = os.environ.get("WIN11_START_LIB")
+    candidates = []
+    if env_dir:
+        candidates.append(env_dir)
+    here = os.path.dirname(os.path.abspath(__file__))
+    candidates.append(os.path.abspath(os.path.join(here, "..", "start-lib")))
+    candidates.append(os.path.expanduser("~/.local/share/win11-start"))
+    for path in candidates:
+        if path and os.path.isfile(os.path.join(path, "win11_start.py")):
+            return path
+    return env_dir or candidates[-1]
+
+
+def _win_sozinha() -> bool:
+    """O XFCE dispara o atalho ao APERTAR a tecla Win. Como no Windows, so abrimos
+    o menu quando ela e solta sem outra tecla (Win+E, Win+L, Win+seta...).
+    Aberto pelo mouse, a tecla nao esta apertada e isto retorna na hora."""
+    import ctypes
+    import time
+
+    try:
+        x11 = ctypes.CDLL("libX11.so.6")
+        x11.XOpenDisplay.restype = ctypes.c_void_p
+        x11.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        x11.XKeysymToKeycode.restype = ctypes.c_ubyte
+        x11.XQueryKeymap.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+        x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+        dpy = x11.XOpenDisplay(None)
+    except (OSError, AttributeError):
+        return True
+    if not dpy:
+        return True
+    try:
+        win = {x11.XKeysymToKeycode(dpy, k) for k in (0xFFEB, 0xFFEC)} - {0}
+        mapa = ctypes.create_string_buffer(32)
+        limite = time.monotonic() + 5
+        while time.monotonic() < limite:
+            x11.XQueryKeymap(dpy, mapa)
+            baixas = {i * 8 + b for i, v in enumerate(mapa.raw) for b in range(8) if v >> b & 1}
+            if not baixas & win:
+                return True
+            if baixas - win:
+                return False
+            time.sleep(0.012)
+        return False
+    finally:
+        x11.XCloseDisplay(dpy)
+
+
+if not _win_sozinha():
+    sys.exit(0)
+
+sys.path.insert(0, _find_lib_dir())
+import win11_start  # noqa: E402
+
+sys.exit(win11_start.main())

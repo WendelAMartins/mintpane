@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Name=Ferramenta de Captura
+Name[pt_BR]=Ferramenta de Captura
+Comment=Capturar tela ou área selecionada
+Comment[pt_BR]=Capturar tela ou área selecionada
+Icon=org.xfce.screenshooter
+Exec=xfce4-screenshooter
+Type=Application
+StartupNotify=true
+Terminal=false
+Categories=GTK;Utility;

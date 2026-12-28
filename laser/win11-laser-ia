@@ -1,0 +1,973 @@
+#!/usr/bin/env python3
+"""Ponte D-Bus fora do Flatpak para acionar CLIs de IA com seguranca."""
+
+import glob
+import json
+import os
+import re
+import signal
+import subprocess
+import threading
+import uuid
+
+import gi
+
+gi.require_version("Gio", "2.0")
+gi.require_version("GLib", "2.0")
+from gi.repository import Gio, GLib
+
+NOME_BUS = "br.win11.LaserIA"
+OBJETO_BUS = "/br/win11/LaserIA"
+INTERFACE_BUS = "br.win11.LaserIA"
+
+TEMPO_OCIOSO_SEG = 120
+TEMPO_LIMITE_PEDIDO_SEG = 600
+TEMPO_GRACA_KILL_SEG = 3
+LIMITE_PERGUNTA = 20000
+LIMITE_STDERR_BYTES = 4096
+
+DIR_BASE_TRABALHO = os.path.expanduser(
+    "~/.var/app/org.rayforge.rayforge/data/ia-chat"
+)
+
+INSTRUCAO = (
+    "Voce ajuda no projeto de corte/gravacao a laser aberto no Rayforge. "
+    "Leia LEIA.md e ficha.json antes de agir. "
+    "Faca o pedido editando somente ficha.json, desenhos/ e novos/. "
+    "Use somente ferramentas de ler e editar arquivos, nunca comandos. "
+    "Voce nunca liga, conecta nem move a maquina. "
+    "Responda curto, em portugues do Brasil, sem caminhos nem links de arquivo, "
+    "dizendo o que mudou. "
+    "Se for apenas uma pergunta, responda sem editar. "
+    "Se faltar informacao essencial, pergunte antes de alterar."
+)
+
+INTROSPECCAO_XML = f"""
+<node>
+  <interface name="{INTERFACE_BUS}">
+    <method name="Estado">
+      <arg type="s" name="json" direction="out"/>
+    </method>
+    <method name="Enviar">
+      <arg type="s" name="motor" direction="in"/>
+      <arg type="s" name="nivel" direction="in"/>
+      <arg type="s" name="trabalho" direction="in"/>
+      <arg type="s" name="pergunta" direction="in"/>
+      <arg type="s" name="sessao" direction="in"/>
+      <arg type="s" name="id" direction="out"/>
+    </method>
+    <method name="Cancelar">
+      <arg type="s" name="id" direction="in"/>
+    </method>
+    <method name="Entrar">
+      <arg type="s" name="motor" direction="in"/>
+    </method>
+    <signal name="Evento">
+      <arg type="s" name="id"/>
+      <arg type="s" name="tipo"/>
+      <arg type="s" name="json"/>
+    </signal>
+  </interface>
+</node>
+"""
+
+# login proprio do chat: a caixa nao enxerga o ~/.claude do usuario
+PASTA_CLAUDE = os.path.expanduser("~/.local/share/win11-laser-ia/claude")
+RE_SESSAO = re.compile(r"^[A-Za-z0-9_-]{8,64}\Z")
+RE_LINK_ARQUIVO = re.compile(r"\[([^\]]+)\]\(file://[^)]*\)")
+RE_AUTH_ERRO = re.compile(
+    r"\b(not logged in|please log ?in|log in required|login required|"
+    r"unauthorized|unauthenticated|auth(?:entication)?\s+(?:required|failed|expired)|"
+    r"invalid api key|token expired|sign in|401)\b|"
+    r"nao autenticado|faca login|faça login",
+    re.IGNORECASE,
+)
+
+MODELOS_CLAUDE = {"rapido": "sonnet", "melhor": "opus"}
+MODELOS_AGY = {
+    "rapido": "gemini-helium-medium",
+    "melhor": "gemini-4-neon-medium",
+}
+
+FERRAMENTAS_LEITURA = {"read", "read_file", "view_file"}
+FERRAMENTAS_EDICAO = {
+    "edit",
+    "write",
+    "multiedit",
+    "edit_file",
+    "write_file",
+    "write_to_file",
+    "replace_file_content",
+    "multi_replace_file_content",
+}
+
+
+def encontrar_claude() -> str | None:
+    """Retorna o binario mais novo do Claude Code ou None."""
+    candidatos = [os.path.expanduser("~/.local/bin/claude")]
+    padrao = os.path.expanduser("~/.config/Claude/claude-code/*/*/claude")
+    candidatos.extend(glob.glob(padrao))
+    validos = [
+        p for p in candidatos if os.path.isfile(p) and os.access(p, os.X_OK)
+    ]
+    if not validos:
+        return None
+    return max(validos, key=os.path.getmtime)
+
+
+def encontrar_agy() -> str | None:
+    """Retorna o binario do Antigravity CLI ou None."""
+    caminho = os.path.expanduser("~/.local/bin/agy")
+    if os.path.isfile(caminho) and os.access(caminho, os.X_OK):
+        return caminho
+    return None
+
+
+def limpar_links_arquivo(texto: str) -> str:
+    """Converte links markdown file:// em apenas o rotulo."""
+    return RE_LINK_ARQUIVO.sub(r"\1", texto)
+
+
+def descrever_acao(nome_ferramenta: str, params: dict | None) -> str:
+    """Converte uma chamada de ferramenta em descricao amigavel."""
+    nome = (nome_ferramenta or "").strip().lower()
+    if not isinstance(params, dict):
+        return "Trabalhando..."
+
+    caminho = ""
+    for chave in ("file_path", "Path", "path", "TargetFile"):
+        valor = params.get(chave)
+        if isinstance(valor, str) and valor:
+            caminho = valor
+            break
+
+    if not caminho:
+        return "Trabalhando..."
+
+    normalizado = caminho.replace("\\", "/")
+    base = os.path.basename(normalizado)
+    pasta = os.path.basename(os.path.dirname(normalizado))
+
+    if nome in FERRAMENTAS_LEITURA and base == "ficha.json":
+        return "Lendo o projeto"
+    if nome in FERRAMENTAS_EDICAO:
+        if base == "ficha.json":
+            return "Alterando o projeto"
+        if pasta == "novos" and base.lower().endswith(".svg"):
+            return f"Desenhando {base}"
+    return "Trabalhando..."
+
+
+def validar_trabalho(caminho: str) -> str:
+    """Garante que trabalho seja subpasta direta e existente de ia-chat/."""
+    if not isinstance(caminho, str) or not caminho.strip():
+        raise ValueError("Pasta de trabalho invalida.")
+    base = os.path.realpath(DIR_BASE_TRABALHO)
+    alvo = os.path.realpath(caminho)
+    if os.path.dirname(alvo) != base or not os.path.isdir(alvo):
+        raise ValueError("Pasta de trabalho fora da area permitida.")
+    return alvo
+
+
+def consultar_estado_claude(binario: str | None) -> dict:
+    """Consulta instalacao e login do Claude Code."""
+    if not binario:
+        return {"instalado": False, "conectado": False}
+    try:
+        res = subprocess.run(
+            [binario, "auth", "status"],
+            env={**os.environ, "CLAUDE_CONFIG_DIR": PASTA_CLAUDE},
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+            check=False,
+        )
+        dados = json.loads(res.stdout.decode("utf-8", errors="replace"))
+        conectado = bool(isinstance(dados, dict) and dados.get("loggedIn"))
+        return {"instalado": True, "conectado": conectado}
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return {"instalado": True, "conectado": False}
+
+
+def erro_dbus(invocacao: Gio.DBusMethodInvocation, mensagem: str) -> None:
+    """Responde erro D-Bus padronizado."""
+    invocacao.return_dbus_error(f"{INTERFACE_BUS}.Erro", mensagem)
+
+
+def isolar(cmd: list[str], pasta: str, motor: str, soquete: str | None) -> list[str]:
+    """Roda o assistente numa caixa (bubblewrap) que so enxerga a pasta do pedido.
+
+    As permissoes dos CLIs nao bastam: em teste, um deles leu e gravou fora da pasta.
+    """
+    casa = os.path.expanduser("~")
+    real = os.path.realpath(cmd[0])
+    caixa = [
+        "/usr/bin/bwrap", "--unshare-all", "--share-net", "--die-with-parent", "--clearenv",
+        "--setenv", "HOME", casa, "--setenv", "PATH", "/usr/bin:/bin",
+        "--setenv", "LANG", os.environ.get("LANG", "C.UTF-8"),
+        "--setenv", "USER", os.environ.get("USER", "usuario"),
+        "--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib",
+        "--symlink", "usr/lib64", "/lib64", "--symlink", "usr/sbin", "/sbin", "--ro-bind", "/etc", "/etc",
+        "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run",
+        "--ro-bind-try", "/run/systemd/resolve", "/run/systemd/resolve",
+        "--tmpfs", casa, "--ro-bind", real, "/opt/assistente",
+    ]
+    if motor == "claude":
+        os.makedirs(PASTA_CLAUDE, mode=0o700, exist_ok=True)
+        caixa += ["--bind", PASTA_CLAUDE, PASTA_CLAUDE, "--setenv", "CLAUDE_CONFIG_DIR", PASTA_CLAUDE]
+    else:
+        os.makedirs(f"{casa}/.gemini", mode=0o700, exist_ok=True)
+        caixa += [
+            "--bind", f"{casa}/.gemini", f"{casa}/.gemini",
+            "--ro-bind-try", f"{casa}/.config/antigravity", f"{casa}/.config/antigravity",
+        ]
+        if soquete:  # so o cofre de senhas, onde o CLI guarda o proprio login
+            caixa += [
+                "--ro-bind", soquete, "/run/bus",
+                "--setenv", "DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/bus",
+            ]
+    return caixa + ["--bind", pasta, pasta, "--chdir", pasta, "/opt/assistente", *cmd[1:]]
+
+
+class Pedido:
+    """Estado de uma execucao em andamento."""
+
+    def __init__(
+        self,
+        req_id: str,
+        motor: str,
+        nivel: str,
+        trabalho: str,
+        pergunta: str,
+        sessao: str,
+        binario: str,
+    ):
+        self.id = req_id
+        self.motor = motor
+        self.nivel = nivel
+        self.trabalho = trabalho
+        self.pergunta = pergunta
+        self.sessao = sessao
+        self.binario = binario
+
+        self.proc: subprocess.Popen | None = None
+        self.vigia = 0  # aviso do D-Bus quando o Rayforge que pediu some
+        self.proc_aguardado = False  # True so depois do wait() na thread de leitura
+        self.cancelado = False
+        self.expirou = False
+        self.finalizado = False
+        self.sessao_emitida = False
+
+        self.texto_acumulado: list[str] = []
+        self.resposta_result: str | None = None
+        self.is_error_result = False
+        self.erro_result = ""
+        self.stderr_buf = bytearray()
+        self._stderr_lock = threading.Lock()
+
+        self.timer_limite: int | None = None
+        self.timer_kill: int | None = None
+
+    def anexar_stderr(self, dados: bytes) -> None:
+        """Mantem apenas os ultimos 4 KB do stderr."""
+        with self._stderr_lock:
+            self.stderr_buf.extend(dados)
+            excesso = len(self.stderr_buf) - LIMITE_STDERR_BYTES
+            if excesso > 0:
+                del self.stderr_buf[:excesso]
+
+    def texto_stderr(self) -> str:
+        with self._stderr_lock:
+            return self.stderr_buf.decode("utf-8", errors="replace").strip()
+
+
+class PonteLaserIA:
+    """Servidor D-Bus sob demanda para os CLIs de IA."""
+
+    def __init__(self, loop: GLib.MainLoop):
+        self.loop = loop
+        self.conexao: Gio.DBusConnection | None = None
+        self.reg_id = 0
+        self.pedidos: dict[str, Pedido] = {}
+        self.trabalhos_ativos: set[str] = set()
+        self.proxy: subprocess.Popen | None = None
+        self._fd_proxy = -1
+        self.timer_ocioso: int | None = None
+        self.no_info = Gio.DBusNodeInfo.new_for_xml(INTROSPECCAO_XML)
+        self.iface_info = self.no_info.lookup_interface(INTERFACE_BUS)
+
+    def registrar(self, conexao: Gio.DBusConnection) -> None:
+        self.conexao = conexao
+        self.reg_id = conexao.register_object(
+            OBJETO_BUS,
+            self.iface_info,
+            self._ao_chamar_metodo,
+            None,
+            None,
+        )
+        self._agendar_ociosidade()
+
+    def _cancelar_timer(self, source_id: int | None) -> None:
+        if source_id is not None:
+            GLib.source_remove(source_id)
+
+    def _agendar_ociosidade(self) -> None:
+        self._cancelar_timer(self.timer_ocioso)
+        self.timer_ocioso = None
+        if not self.pedidos:
+            self.timer_ocioso = GLib.timeout_add_seconds(
+                TEMPO_OCIOSO_SEG, self._encerrar_por_ociosidade
+            )
+
+    def _encerrar_por_ociosidade(self) -> bool:
+        self.timer_ocioso = None
+        if not self.pedidos:
+            self.loop.quit()
+        return GLib.SOURCE_REMOVE
+
+    def _soquete_cofre(self) -> str | None:
+        """Barramento filtrado: a caixa so conversa com o cofre de senhas."""
+        dono = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+        pasta = os.path.join(dono, "win11-laser-ia")
+        soquete = os.path.join(pasta, "bus")
+        if self.proxy is not None and self.proxy.poll() is None and os.path.exists(soquete):
+            return soquete
+        os.makedirs(pasta, mode=0o700, exist_ok=True)
+        if os.path.exists(soquete):
+            os.unlink(soquete)
+        endereco = os.environ.get("DBUS_SESSION_BUS_ADDRESS") or f"unix:path={dono}/bus"
+        leitura, escrita = os.pipe()
+        try:
+            self.proxy = subprocess.Popen(
+                ["/usr/bin/xdg-dbus-proxy", f"--fd={escrita}", endereco, soquete,
+                 "--filter", "--talk=org.freedesktop.secrets"],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                pass_fds=(escrita,),
+            )
+        except OSError:
+            os.close(leitura)
+            os.close(escrita)
+            raise
+        os.close(escrita)
+        if self._fd_proxy >= 0:
+            os.close(self._fd_proxy)
+        os.read(leitura, 1)  # volta assim que o soquete esta pronto (ou se o filtro falhar)
+        self._fd_proxy = leitura  # ao fechar, o filtro encerra sozinho
+        if not os.path.exists(soquete):
+            return None
+        return soquete
+
+    def encerrar_todos(self) -> None:
+        """Encerra grupos de processos filhos ativos ao sair."""
+        for pedido in list(self.pedidos.values()):
+            pedido.cancelado = True
+            self._enviar_sinal_grupo(pedido, signal.SIGKILL)  # a caixa inteira morre junto
+        if self.proxy is not None:
+            self.proxy.terminate()
+            self.proxy = None
+
+    def _emitir_evento(self, req_id: str, tipo: str, dados: dict) -> None:
+        if not self.conexao:
+            return
+        payload = json.dumps(dados, ensure_ascii=False)
+        try:
+            self.conexao.emit_signal(
+                None,
+                OBJETO_BUS,
+                INTERFACE_BUS,
+                "Evento",
+                GLib.Variant("(sss)", (req_id, tipo, payload)),
+            )
+        except GLib.Error:
+            pass
+
+    def _emitir_sessao_uma_vez(self, pedido: Pedido, sessao: str) -> None:
+        if (
+            not pedido.finalizado
+            and not pedido.sessao_emitida
+            and isinstance(sessao, str)
+            and RE_SESSAO.match(sessao)
+        ):
+            pedido.sessao_emitida = True
+            self._emitir_evento(pedido.id, "sessao", {"sessao": sessao})
+
+    def _ao_chamar_metodo(
+        self,
+        _conexao: Gio.DBusConnection,
+        _remetente: str,
+        _objeto: str,
+        _interface: str,
+        metodo: str,
+        parametros: GLib.Variant,
+        invocacao: Gio.DBusMethodInvocation,
+    ) -> None:
+        if metodo == "Estado":
+            self._cmd_estado(invocacao)
+        elif metodo == "Enviar":
+            motor, nivel, trabalho, pergunta, sessao = parametros.unpack()
+            self._cmd_enviar(
+                invocacao, motor, nivel, trabalho, pergunta, sessao, _remetente
+            )
+        elif metodo == "Cancelar":
+            (req_id,) = parametros.unpack()
+            self._cmd_cancelar(invocacao, req_id)
+        elif metodo == "Entrar":
+            (motor,) = parametros.unpack()
+            self._cmd_entrar(invocacao, motor)
+        else:
+            erro_dbus(invocacao, f"Metodo desconhecido: {metodo}")
+
+    def _cmd_estado(self, invocacao: Gio.DBusMethodInvocation) -> None:
+        self._agendar_ociosidade()
+
+        def worker() -> None:
+            estado = {
+                "claude": consultar_estado_claude(encontrar_claude()),
+                "antigravity": {
+                    "instalado": (bin_agy := encontrar_agy()) is not None,
+                    "conectado": bin_agy is not None,
+                },
+            }
+            resposta = json.dumps(estado, ensure_ascii=False)
+            GLib.idle_add(
+                lambda: (
+                    invocacao.return_value(GLib.Variant("(s)", (resposta,))),
+                    False,
+                )[1]
+            )
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _cmd_entrar(
+        self, invocacao: Gio.DBusMethodInvocation, motor: str
+    ) -> None:
+        self._agendar_ociosidade()
+        if motor == "claude":
+            binario = encontrar_claude()
+            if not binario:
+                erro_dbus(invocacao, "Claude Code nao esta instalado.")
+                return
+            cmd = [
+                "xfce4-terminal", "-x", "env",
+                f"CLAUDE_CONFIG_DIR={PASTA_CLAUDE}", binario, "auth", "login",
+            ]
+            os.makedirs(PASTA_CLAUDE, mode=0o700, exist_ok=True)
+        elif motor == "antigravity":
+            binario = encontrar_agy()
+            if not binario:
+                erro_dbus(invocacao, "Antigravity CLI nao esta instalado.")
+                return
+            cmd = ["xfce4-terminal", "-x", binario, "login"]
+        else:
+            erro_dbus(invocacao, "Motor invalido.")
+            return
+
+        try:
+            term = subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                shell=False,
+            )
+            threading.Thread(target=term.wait, daemon=True).start()
+            invocacao.return_value(None)
+        except OSError as exc:
+            erro_dbus(invocacao, f"Nao foi possivel abrir o terminal: {exc}")
+
+    def _cmd_cancelar(
+        self, invocacao: Gio.DBusMethodInvocation, req_id: str
+    ) -> None:
+        pedido = self.pedidos.get(req_id)
+        if pedido and not pedido.finalizado:
+            pedido.cancelado = True
+            self._matar_processo(pedido)
+        invocacao.return_value(None)
+
+    def _cmd_enviar(
+        self,
+        invocacao: Gio.DBusMethodInvocation,
+        motor: str,
+        nivel: str,
+        trabalho: str,
+        pergunta: str,
+        sessao: str,
+        remetente: str = "",
+    ) -> None:
+        if motor not in ("claude", "antigravity"):
+            erro_dbus(invocacao, "Motor invalido. Use claude ou antigravity.")
+            return
+        if nivel not in ("rapido", "melhor"):
+            erro_dbus(invocacao, "Nivel invalido. Use rapido ou melhor.")
+            return
+        try:
+            pasta = validar_trabalho(trabalho)
+        except ValueError as exc:
+            erro_dbus(invocacao, str(exc))
+            return
+        if pasta in self.trabalhos_ativos:
+            erro_dbus(
+                invocacao, "Ja existe um pedido em andamento para este projeto."
+            )
+            return
+        if not isinstance(pergunta, str) or not pergunta.strip():
+            erro_dbus(invocacao, "A pergunta nao pode estar vazia.")
+            return
+        if "\x00" in pergunta:
+            erro_dbus(invocacao, "A pergunta tem um caractere invalido.")
+            return
+        if len(pergunta) > LIMITE_PERGUNTA:
+            erro_dbus(
+                invocacao,
+                f"A pergunta excede o limite de {LIMITE_PERGUNTA} caracteres.",
+            )
+            return
+        if sessao and not RE_SESSAO.match(sessao):
+            erro_dbus(invocacao, "Identificador de sessao invalido.")
+            return
+
+        binario = encontrar_claude() if motor == "claude" else encontrar_agy()
+        if not binario:
+            nome = "Claude Code" if motor == "claude" else "Antigravity CLI"
+            erro_dbus(invocacao, f"{nome} nao esta instalado.")
+            return
+
+        req_id = str(uuid.uuid4())
+        pedido = Pedido(
+            req_id=req_id,
+            motor=motor,
+            nivel=nivel,
+            trabalho=pasta,
+            pergunta=pergunta,
+            sessao=sessao,
+            binario=binario,
+        )
+        if remetente and self.conexao:
+            pedido.vigia = Gio.bus_watch_name_on_connection(
+                self.conexao, remetente, Gio.BusNameWatcherFlags.NONE,
+                None, lambda *_a: self._cliente_sumiu(pedido),
+            )
+        self.pedidos[req_id] = pedido
+        self.trabalhos_ativos.add(pasta)
+        self._cancelar_timer(self.timer_ocioso)
+        self.timer_ocioso = None
+
+        # Devolve o id antes de iniciar o processo e emitir eventos.
+        invocacao.return_value(GLib.Variant("(s)", (req_id,)))
+        GLib.idle_add(self._iniciar_pedido, pedido)
+
+    def _montar_comando(self, pedido: Pedido) -> tuple[list[str], bytes | None]:
+        """Monta argv e stdin opcional sem usar shell."""
+        if pedido.motor == "claude":
+            cmd = [
+                pedido.binario,
+                "-p",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                "--include-partial-messages",
+                "--permission-mode",
+                "acceptEdits",
+                "--tools",
+                "Read,Edit,Write,Glob,Grep",
+                "--strict-mcp-config",
+                "--setting-sources",
+                "",
+                "--append-system-prompt",
+                INSTRUCAO,
+                "--model",
+                MODELOS_CLAUDE[pedido.nivel],
+            ]
+            if pedido.sessao:
+                cmd.extend(["--resume", pedido.sessao])
+            return cmd, pedido.pergunta.encode("utf-8")
+
+        alvo = pedido.trabalho
+        config_agy = json.dumps(
+            {
+                "permissions": {
+                    "allow": [
+                        f"read_file({alvo})",
+                        f"read_file({alvo}/**)",
+                        f"write_file({alvo}/**)",
+                    ]
+                }
+            },
+            ensure_ascii=False,
+        )
+        prompt = f"{INSTRUCAO}\n\nPedido do usuario:\n{pedido.pergunta}"
+        cmd = [
+            pedido.binario,
+            "-p",
+            prompt,
+            "--model",
+            MODELOS_AGY[pedido.nivel],
+            "--effort",
+            "medium",
+            "--mode",
+            "accept-edits",
+            "--output-format",
+            "stream-json",
+            "--disable-slash-commands",
+            "--no-server",  # um servidor compartilhado rodaria fora da caixa
+            "--settings",
+            config_agy,
+        ]
+        if pedido.sessao:
+            cmd.extend(["--conversation", pedido.sessao])
+        else:
+            cmd.append("--new-project")
+        return cmd, None
+
+    def _iniciar_pedido(self, pedido: Pedido) -> bool:
+        if pedido.finalizado:
+            return GLib.SOURCE_REMOVE
+        if pedido.cancelado:
+            self._finalizar(pedido, returncode=None)
+            return GLib.SOURCE_REMOVE
+
+        cmd, entrada = self._montar_comando(pedido)
+        try:
+            soquete = self._soquete_cofre() if pedido.motor == "antigravity" else None
+            cmd = isolar(cmd, pedido.trabalho, pedido.motor, soquete)
+            proc = subprocess.Popen(
+                cmd,
+                cwd=pedido.trabalho,
+                stdin=subprocess.PIPE if entrada is not None else subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                start_new_session=True,
+                shell=False,
+            )
+        except (OSError, ValueError) as exc:
+            pedido.is_error_result = True
+            pedido.erro_result = f"Falha ao iniciar o assistente: {exc}"
+            self._finalizar(pedido, returncode=None)
+            return GLib.SOURCE_REMOVE
+
+        pedido.proc = proc
+        pedido.timer_limite = GLib.timeout_add_seconds(
+            TEMPO_LIMITE_PEDIDO_SEG, self._ao_expirar, pedido
+        )
+
+        if entrada is not None and proc.stdin is not None:
+            threading.Thread(
+                target=self._enviar_stdin,
+                args=(proc.stdin, entrada),
+                daemon=True,
+            ).start()
+
+        t_err = threading.Thread(
+            target=self._ler_stderr,
+            args=(pedido, proc.stderr),
+            daemon=True,
+        )
+        t_err.start()
+
+        threading.Thread(
+            target=self._ler_stdout_e_aguardar,
+            args=(pedido, proc, t_err),
+            daemon=True,
+        ).start()
+
+        return GLib.SOURCE_REMOVE
+
+    def _enviar_stdin(self, pipe, dados: bytes) -> None:
+        try:
+            pipe.write(dados)
+            pipe.flush()
+        except OSError:
+            pass
+        finally:
+            try:
+                pipe.close()
+            except OSError:
+                pass
+
+    def _ler_stderr(self, pedido: Pedido, pipe) -> None:
+        if pipe is None:
+            return
+        try:
+            while True:
+                bloco = pipe.read(1024)
+                if not bloco:
+                    break
+                pedido.anexar_stderr(bloco)
+        except OSError:
+            pass
+        finally:
+            try:
+                pipe.close()
+            except OSError:
+                pass
+
+    def _ler_stdout_e_aguardar(
+        self, pedido: Pedido, proc: subprocess.Popen, t_err: threading.Thread
+    ) -> None:
+        if proc.stdout is not None:
+            try:
+                for linha_bytes in iter(proc.stdout.readline, b""):
+                    linha = linha_bytes.decode("utf-8", errors="replace").strip()
+                    if not linha:
+                        continue
+                    try:
+                        obj = json.loads(linha)
+                    except ValueError:
+                        continue
+                    if isinstance(obj, dict):
+                        GLib.idle_add(self._processar_linha, pedido, obj)
+            except OSError:
+                pass
+            finally:
+                try:
+                    proc.stdout.close()
+                except OSError:
+                    pass
+
+        returncode = proc.wait()
+        pedido.proc_aguardado = True
+        t_err.join(timeout=1.0)
+        GLib.idle_add(self._finalizar, pedido, returncode)
+
+    def _processar_linha(self, pedido: Pedido, obj: dict) -> bool:
+        if pedido.finalizado or pedido.cancelado:
+            return GLib.SOURCE_REMOVE
+        if pedido.motor == "claude":
+            self._processar_claude(pedido, obj)
+        else:
+            self._processar_agy(pedido, obj)
+        return GLib.SOURCE_REMOVE
+
+    def _processar_claude(self, pedido: Pedido, obj: dict) -> None:
+        tipo = obj.get("type")
+        if tipo == "system" and obj.get("subtype") == "init":
+            self._emitir_sessao_uma_vez(pedido, obj.get("session_id", ""))
+            return
+
+        if tipo == "stream_event":
+            ev = obj.get("event") or {}
+            if ev.get("type") == "content_block_delta":
+                delta = ev.get("delta") or {}
+                if delta.get("type") == "text_delta":
+                    texto = delta.get("text")
+                    if isinstance(texto, str) and texto:
+                        pedido.texto_acumulado.append(texto)
+                        self._emitir_evento(
+                            pedido.id, "texto", {"delta": texto}
+                        )
+            return
+
+        if tipo == "assistant":
+            msg = obj.get("message") or {}
+            conteudo = msg.get("content") or []
+            if isinstance(conteudo, list):
+                for item in conteudo:
+                    if isinstance(item, dict) and item.get("type") == "tool_use":
+                        acao = descrever_acao(
+                            item.get("name", ""), item.get("input")
+                        )
+                        self._emitir_evento(
+                            pedido.id, "acao", {"texto": acao}
+                        )
+            return
+
+        if tipo == "result":
+            self._emitir_sessao_uma_vez(pedido, obj.get("session_id", ""))
+            if obj.get("is_error"):
+                pedido.is_error_result = True
+                res = obj.get("result")
+                if isinstance(res, str) and res.strip():
+                    pedido.erro_result = res.strip()
+            else:
+                res = obj.get("result")
+                if isinstance(res, str):
+                    pedido.resposta_result = res
+
+    def _processar_agy(self, pedido: Pedido, obj: dict) -> None:
+        evento = obj.get("event")
+        if evento == "init":
+            self._emitir_sessao_uma_vez(pedido, obj.get("conversation_id", ""))
+            return
+
+        if evento == "step_update":
+            su = obj.get("step_update") or {}
+            if not isinstance(su, dict):
+                return
+            self._emitir_sessao_uma_vez(pedido, su.get("conversation_id", ""))
+
+            step_type = su.get("step_type")
+            state = su.get("state")
+
+            if step_type == "tool" and state == "ACTIVE":
+                info = su.get("tool_info") or {}
+                nome = su.get("tool_name") or info.get("name") or ""
+                acao = descrever_acao(nome, info.get("parameters"))
+                self._emitir_evento(pedido.id, "acao", {"texto": acao})
+                return
+
+            if step_type == "agent_response":
+                delta = su.get("text_delta")
+                if isinstance(delta, str) and delta:
+                    pedido.texto_acumulado.append(delta)
+                    self._emitir_evento(pedido.id, "texto", {"delta": delta})
+            return
+
+        if evento == "result":
+            res = obj.get("result") or {}
+            if not isinstance(res, dict):
+                return
+            self._emitir_sessao_uma_vez(pedido, res.get("conversation_id", ""))
+            status = res.get("status")
+            resp = res.get("response")
+            if isinstance(resp, str):
+                pedido.resposta_result = resp
+            if status is not None and str(status).upper() != "SUCCESS":
+                pedido.is_error_result = True
+                erro = res.get("error") or resp or f"Status: {status}"
+                if isinstance(erro, str) and erro.strip():
+                    pedido.erro_result = erro.strip()
+
+    def _cliente_sumiu(self, pedido: Pedido) -> None:
+        """Rayforge fechou ou travou: ninguem mais espera a resposta."""
+        if not pedido.finalizado and not pedido.cancelado:
+            pedido.cancelado = True
+            self._matar_processo(pedido)
+
+    def _ao_expirar(self, pedido: Pedido) -> bool:
+        pedido.timer_limite = None
+        if not pedido.finalizado and not pedido.cancelado:
+            pedido.expirou = True
+            self._matar_processo(pedido)
+        return GLib.SOURCE_REMOVE
+
+    def _enviar_sinal_grupo(
+        self, pedido: Pedido, sig: int
+    ) -> None:
+        # sem poll(): o lider pode ter saido e deixado um filho segurando a saida
+        if pedido.proc is None or pedido.proc_aguardado:
+            return
+        try:
+            os.killpg(pedido.proc.pid, sig)
+        except OSError:
+            pass
+
+    def _matar_processo(self, pedido: Pedido) -> None:
+        if pedido.proc is None or pedido.proc_aguardado:
+            return
+        self._enviar_sinal_grupo(pedido, signal.SIGTERM)
+        if pedido.timer_kill is None:
+            pedido.timer_kill = GLib.timeout_add_seconds(
+                TEMPO_GRACA_KILL_SEG, self._forcar_kill, pedido
+            )
+
+    def _forcar_kill(self, pedido: Pedido) -> bool:
+        pedido.timer_kill = None
+        self._enviar_sinal_grupo(pedido, signal.SIGKILL)
+        return GLib.SOURCE_REMOVE
+
+    def _finalizar(self, pedido: Pedido, returncode: int | None) -> bool:
+        if pedido.finalizado:
+            return GLib.SOURCE_REMOVE
+        pedido.finalizado = True
+        if pedido.vigia:
+            Gio.bus_unwatch_name(pedido.vigia)
+            pedido.vigia = 0
+
+        self._cancelar_timer(pedido.timer_limite)
+        pedido.timer_limite = None
+        self._cancelar_timer(pedido.timer_kill)
+        pedido.timer_kill = None
+
+        self.pedidos.pop(pedido.id, None)
+        self.trabalhos_ativos.discard(pedido.trabalho)
+
+        texto_bruto = "".join(pedido.texto_acumulado)
+        if not texto_bruto and pedido.resposta_result:
+            texto_bruto = pedido.resposta_result
+        resposta = limpar_links_arquivo(texto_bruto).strip()
+
+        cancelado = pedido.cancelado
+        expirou = pedido.expirou
+        falhou = (
+            cancelado
+            or expirou
+            or pedido.is_error_result
+            or (returncode is not None and returncode != 0)
+        )
+        ok = not falhou
+        precisa_entrar = False
+        erro = ""
+
+        if cancelado:
+            erro = "Pedido cancelado."
+        elif expirou:
+            erro = "Tempo limite de 10 minutos excedido."
+        elif falhou:
+            stderr_txt = pedido.texto_stderr()
+            combinado = "\n".join(p for p in (pedido.erro_result, stderr_txt) if p)
+            if RE_AUTH_ERRO.search(combinado):
+                precisa_entrar = True
+                erro = (
+                    "Conta nao conectada ou sessao expirada. "
+                    "Clique em Entrar para fazer login."
+                )
+            elif pedido.erro_result:
+                erro = limpar_links_arquivo(pedido.erro_result)[:500]
+            elif stderr_txt:
+                erro = stderr_txt.splitlines()[-1][:300]
+            else:
+                erro = "O assistente terminou com erro."
+
+        self._emitir_evento(
+            pedido.id,
+            "fim",
+            {
+                "ok": ok,
+                "cancelado": cancelado,
+                "precisa_entrar": precisa_entrar,
+                "erro": erro,
+                "resposta": resposta,
+            },
+        )
+        self._agendar_ociosidade()
+        return GLib.SOURCE_REMOVE
+
+
+def main() -> None:
+    loop = GLib.MainLoop()
+    ponte = PonteLaserIA(loop)
+
+    def ao_adquirir_bus(conexao: Gio.DBusConnection, _nome: str) -> None:
+        ponte.registrar(conexao)
+
+    def ao_perder_nome(_conexao: Gio.DBusConnection | None, _nome: str) -> None:
+        ponte.encerrar_todos()
+        loop.quit()
+
+    def ao_sinal() -> bool:
+        ponte.encerrar_todos()
+        loop.quit()
+        return GLib.SOURCE_REMOVE
+
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, ao_sinal)
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, ao_sinal)
+
+    owner_id = Gio.bus_own_name(
+        Gio.BusType.SESSION,
+        NOME_BUS,
+        Gio.BusNameOwnerFlags.NONE,
+        ao_adquirir_bus,
+        None,
+        ao_perder_nome,
+    )
+    try:
+        loop.run()
+    finally:
+        ponte.encerrar_todos()
+        Gio.bus_unown_name(owner_id)
+
+
+if __name__ == "__main__":
+    main()

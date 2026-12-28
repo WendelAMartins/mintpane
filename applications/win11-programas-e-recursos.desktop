@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Programas e Recursos
+Name[pt_BR]=Programas e Recursos
+Comment=Desinstalar ou gerenciar programas instalados
+Comment[pt_BR]=Desinstalar ou gerenciar programas instalados
+Exec=@HOME@/.local/bin/win11-programs-features
+Icon=system-software-install
+Terminal=false
+Categories=Settings;System;
+Keywords=desinstalar;remover;programas;aplicativos;apps;painel;

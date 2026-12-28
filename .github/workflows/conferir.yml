@@ -1,0 +1,55 @@
+name: Conferir
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  sintaxe:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scripts em bash
+        run: find . -path './.git' -prune -o -type f -name '*.sh' -print0 | xargs -0 -r -n1 bash -n
+      - name: Scripts Python (.py e sem extensao)
+        run: |
+          python3 - <<'PY'
+          import os
+          import py_compile
+          import sys
+
+          erros = 0
+          arquivos = []
+          for root, dirs, files in os.walk("."):
+              dirs[:] = [d for d in dirs if d != ".git"]
+              for nome in sorted(files):
+                  caminho = os.path.join(root, nome)
+                  if nome.endswith(".py"):
+                      arquivos.append(caminho)
+                      continue
+                  if "." in nome:
+                      continue
+                  try:
+                      with open(caminho, "rb") as f:
+                          primeira = f.readline(128)
+                  except OSError:
+                      continue
+                  if primeira.startswith(b"#!") and b"python" in primeira.lower():
+                      arquivos.append(caminho)
+
+          for arq in sorted(set(arquivos)):
+              try:
+                  py_compile.compile(arq, doraise=True)
+                  print(f"OK: {arq}")
+              except py_compile.PyCompileError as exc:
+                  print(f"ERRO: {arq}: {exc}", file=sys.stderr)
+                  erros += 1
+
+          if erros:
+              sys.exit(1)
+          print(f"Total verificado: {len(arquivos)} arquivo(s) Python.")
+          PY

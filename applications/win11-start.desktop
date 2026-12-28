@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Iniciar
+Comment=Menu Iniciar do Windows 11
+Exec=@HOME@/.local/bin/win11-start
+Icon=@HOME@/.local/share/icons/win11-start.svg
+Terminal=false
+StartupNotify=false
+NoDisplay=true
+Categories=Utility;

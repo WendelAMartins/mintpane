@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<actions>
+<action>
+	<icon>Terminal</icon>
+	<name>Abrir no Terminal</name>
+	<submenu></submenu>
+	<unique-id>1798087196092720-1</unique-id>
+	<command>exo-open --working-directory %f --launch TerminalEmulator</command>
+	<description>Abrir o terminal na pasta selecionada</description>
+	<range></range>
+	<patterns>*</patterns>
+	<directories/>
+</action>
+<action>
+	<icon>folder</icon>
+	<name>Abrir como administrador</name>
+	<submenu></submenu>
+	<unique-id>1798087196092982-2</unique-id>
+	<command>pkexec thunar %F</command>
+	<description>Abrir pasta com privilégios administrativos</description>
+	<range></range>
+	<patterns>*</patterns>
+	<directories/>
+</action>
+<action>
+	<icon>emblem-symbolic-link</icon>
+	<name>Criar atalho</name>
+	<submenu></submenu>
+	<unique-id>1798087196093246-3</unique-id>
+	<command>ln -s %f %n&quot; - Atalho&quot;</command>
+	<description>Crie um link simbólico para cada item selecionado</description>
+	<range></range>
+	<patterns>*</patterns>
+	<directories/>
+	<other-files/>
+</action>
+<action>
+	<icon>application-certificate</icon>
+	<name>Verificar</name>
+	<submenu></submenu>
+	<unique-id>1798087196096458-4</unique-id>
+	<command>mint-iso-verify %f</command>
+	<description>Verifique a autenticidade e integridade da imagem</description>
+	<range></range>
+	<patterns>*.iso;*.ISO</patterns>
+	<audio-files/>
+	<image-files/>
+	<other-files/>
+	<text-files/>
+	<video-files/>
+</action>
+<action>
+	<icon>gtk-find</icon>
+	<name>Pesquisar nesta pasta</name>
+	<submenu></submenu>
+	<unique-id>1798087196096774-5</unique-id>
+	<command>catfish %f</command>
+	<description>Pesquisar por arquivos</description>
+	<range></range>
+	<patterns>*</patterns>
+	<directories/>
+</action>
+<action>
+	<icon>computer</icon>
+	<name>Este Computador</name>
+	<submenu></submenu>
+	<unique-id>1798300000000000-6</unique-id>
+	<command>@HOME@/.local/bin/win11-este-computador</command>
+	<description>Ver pastas, discos e espaço livre</description>
+	<range></range>
+	<patterns>*</patterns>
+	<directories/>
+</action>
+</actions>

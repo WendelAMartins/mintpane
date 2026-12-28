@@ -1,0 +1,238 @@
+#!/usr/bin/env python3
+"""
+Menu de Energia e Sessão no padrão visual Windows 11 (GTK 3 / Win11-Light)
+Oferece Desligar, Reiniciar, Suspender, Bloquear tela, Sair da sessão e Cancelar.
+"""
+import shutil
+import subprocess
+import sys
+import gi
+
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk, Gdk, Gio
+
+
+CSS = b"""
+window.win11-power {
+    background-color: #f3f3f3;
+    border-radius: 8px;
+    border: 1px solid #d6d6d6;
+}
+.power-header {
+    color: #1f1f1f;
+    font-size: 18px;
+    font-weight: 600;
+}
+.power-sub {
+    color: #5f5f5f;
+    font-size: 12px;
+}
+button.power-action {
+    background-color: #ffffff;
+    background-image: none;
+    border: 1px solid #e5e5e5;
+    border-radius: 4px;
+    padding: 10px 14px;
+    box-shadow: none;
+}
+button.power-action:hover {
+    background-color: #f7f9fc;
+    border-color: #0067c0;
+}
+button.power-action:active {
+    background-color: #edf4fb;
+}
+button.power-danger:hover {
+    background-color: #fdf3f2;
+    border-color: #c42b1c;
+}
+button.power-danger:active {
+    background-color: #f9e3e1;
+}
+.power-title {
+    color: #1f1f1f;
+    font-size: 14px;
+    font-weight: 600;
+}
+.power-desc {
+    color: #666666;
+    font-size: 11px;
+}
+button.power-action image {
+    color: #202020;
+}
+button.power-cancel {
+    background-color: #ffffff;
+    background-image: none;
+    border: 1px solid #d4d4d4;
+    border-radius: 4px;
+    padding: 7px 18px;
+    font-weight: 600;
+    color: #202020;
+    box-shadow: none;
+}
+button.power-cancel:hover {
+    background-color: #eaeaea;
+}
+"""
+
+
+class Win11PowerMenu(Gtk.Window):
+    def __init__(self, application=None):
+        super().__init__(title="Energia", application=application)
+        self.set_type_hint(Gdk.WindowTypeHint.DIALOG)
+        self.set_position(Gtk.WindowPosition.CENTER)
+        self.set_resizable(False)
+        self.set_keep_above(True)
+        self.set_skip_taskbar_hint(True)
+        self.set_decorated(False)
+        rgba = self.get_screen().get_rgba_visual()
+        if rgba is not None and self.get_screen().is_composited():
+            self.set_visual(rgba)  # cantos arredondados sem quinas pretas
+        self.set_default_size(380, -1)
+        self.set_icon_name("system-shutdown")
+        self.get_style_context().add_class("win11-power")
+
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS)
+        screen = Gdk.Screen.get_default()
+        if screen is not None:
+            Gtk.StyleContext.add_provider_for_screen(
+                screen,
+                provider,
+                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+            )
+
+        self.connect("key-press-event", self.on_key_press)
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        root.set_margin_start(20)
+        root.set_margin_end(20)
+        root.set_margin_top(18)
+        root.set_margin_bottom(18)
+        self.add(root)
+
+        # Header
+        hdr_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        hdr_icon = Gtk.Image.new_from_icon_name("system-shutdown", Gtk.IconSize.DND)
+        hdr_icon.set_pixel_size(28)
+        hdr_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        title = Gtk.Label(label="Opções de Energia", xalign=0)
+        title.get_style_context().add_class("power-header")
+        sub = Gtk.Label(label="Escolha o que deseja fazer com este computador", xalign=0)
+        sub.get_style_context().add_class("power-sub")
+        hdr_text.pack_start(title, False, False, 0)
+        hdr_text.pack_start(sub, False, False, 0)
+        hdr_box.pack_start(hdr_icon, False, False, 0)
+        hdr_box.pack_start(hdr_text, True, True, 0)
+        root.pack_start(hdr_box, False, False, 2)
+
+        root.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 2)
+
+        actions = [
+            ("Desligar", "Fecha todos os programas e desliga o PC", "system-shutdown", ["xfce4-session-logout", "--halt"] if shutil.which("xfce4-session-logout") else ["systemctl", "poweroff"], True, "Desligar o computador? Todos os programas abertos serão fechados."),
+            ("Reiniciar", "Reinicia o computador agora", "system-reboot", ["xfce4-session-logout", "--reboot"] if shutil.which("xfce4-session-logout") else ["systemctl", "reboot"], False, "Reiniciar o computador? Todos os programas abertos serão fechados."),
+            ("Suspender", "Mantém a sessão aberta em baixo consumo", "system-suspend-symbolic", ["systemctl", "suspend"], False, None),
+            ("Bloquear tela", "Protege sua sessão com a senha", "system-lock-screen", ["xflock4"], False, None),
+            ("Sair da sessão", "Encerra sua sessão atual do usuário", "system-log-out", ["xfce4-session-logout", "--logout"], False, "Sair da sessão atual? Alterações não salvas podem ser perdidas."),
+        ]
+
+        for label, desc, icon_name, cmd, danger, confirm_msg in actions:
+            btn = Gtk.Button()
+            btn.get_style_context().add_class("power-action")
+            if danger:
+                btn.get_style_context().add_class("power-danger")
+            btn.set_relief(Gtk.ReliefStyle.NONE)
+
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            ic = Gtk.Image.new_from_icon_name(icon_name, Gtk.IconSize.LARGE_TOOLBAR)
+            ic.set_pixel_size(24)
+            tbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+            tl = Gtk.Label(label=label, xalign=0)
+            tl.get_style_context().add_class("power-title")
+            dl = Gtk.Label(label=desc, xalign=0)
+            dl.get_style_context().add_class("power-desc")
+            tbox.pack_start(tl, False, False, 0)
+            tbox.pack_start(dl, False, False, 0)
+            row.pack_start(ic, False, False, 0)
+            row.pack_start(tbox, True, True, 0)
+            btn.add(row)
+            btn.connect(
+                "clicked",
+                lambda _b, lbl=label, c=cmd, msg=confirm_msg: self.run_and_close(lbl, c, msg),
+            )
+            root.pack_start(btn, False, False, 0)
+
+        footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        footer.set_margin_top(4)
+        cancel_btn = Gtk.Button(label="Cancelar")
+        cancel_btn.get_style_context().add_class("power-cancel")
+        cancel_btn.connect("clicked", lambda *_: self.destroy())
+        footer.pack_end(cancel_btn, False, False, 0)
+        root.pack_start(footer, False, False, 0)
+
+    def on_key_press(self, _widget, event):
+        if event.keyval == Gdk.KEY_Escape:
+            self.destroy()
+            return True
+        return False
+
+    def _show_error(self, title, detail):
+        dlg = Gtk.MessageDialog(
+            transient_for=self,
+            flags=Gtk.DialogFlags.MODAL,
+            message_type=Gtk.MessageType.ERROR,
+            buttons=Gtk.ButtonsType.OK,
+            text=title,
+        )
+        dlg.format_secondary_text(detail)
+        dlg.run()
+        dlg.destroy()
+
+    def run_and_close(self, label, cmd, confirm_msg=None):
+        if confirm_msg:
+            dlg = Gtk.MessageDialog(
+                transient_for=self,
+                flags=Gtk.DialogFlags.MODAL,
+                message_type=Gtk.MessageType.QUESTION,
+                buttons=Gtk.ButtonsType.NONE,
+                text=f"Confirmar: {label}",
+            )
+            dlg.format_secondary_text(confirm_msg)
+            dlg.add_buttons("Cancelar", Gtk.ResponseType.CANCEL, label, Gtk.ResponseType.OK)
+            dlg.set_default_response(Gtk.ResponseType.CANCEL)
+            resp = dlg.run()
+            dlg.destroy()
+            if resp != Gtk.ResponseType.OK:
+                return
+
+        self.hide()
+        while Gtk.events_pending():
+            Gtk.main_iteration()
+        try:
+            subprocess.Popen(cmd, start_new_session=True)
+        except (FileNotFoundError, OSError) as e:
+            self.show()
+            self._show_error(f"Não foi possível executar '{label}'", str(e))
+            return
+        self.destroy()
+
+
+class PowerMenuApp(Gtk.Application):
+    def __init__(self):
+        super().__init__(
+            application_id="local.win11.PowerMenu",
+            flags=Gio.ApplicationFlags.FLAGS_NONE,
+        )
+        self.win = None
+
+    def do_activate(self):
+        if self.win is None:
+            self.win = Win11PowerMenu(application=self)
+            self.win.show_all()
+        self.win.present()
+
+
+if __name__ == "__main__":
+    app = PowerMenuApp()
+    sys.exit(app.run(sys.argv))

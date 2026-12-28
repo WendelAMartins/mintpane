@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- Marca propria do projeto (MIT): quatro petalas -->
+  <defs>
+    <linearGradient id="a" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#35C3FF"/>
+      <stop offset="100%" stop-color="#0067C0"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#a)">
+    <path id="p" d="M30 30 C12 30 5 20 8 8 C20 5 30 12 30 30 Z"/>
+    <path d="M34 30 C52 30 59 20 56 8 C44 5 34 12 34 30 Z"/>
+    <path d="M30 34 C12 34 5 44 8 56 C20 59 30 52 30 34 Z"/>
+    <path d="M34 34 C52 34 59 44 56 56 C44 59 34 52 34 34 Z"/>
+  </g>
+</svg>

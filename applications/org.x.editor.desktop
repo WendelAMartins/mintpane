@@ -1,0 +1,15 @@
+[Desktop Entry]
+Name=Bloco de Notas
+Name[pt_BR]=Bloco de Notas
+Comment=Editar arquivos de texto simples
+Comment[pt_BR]=Editar arquivos de texto simples
+GenericName=Editor de Texto
+GenericName[pt_BR]=Editor de Texto
+Keywords=texto;bloco de notas;notepad;editor;txt;
+Exec=xed %U
+Icon=accessories-text-editor
+Terminal=false
+StartupNotify=true
+Type=Application
+Categories=Utility;TextEditor;GTK;
+MimeType=text/plain;

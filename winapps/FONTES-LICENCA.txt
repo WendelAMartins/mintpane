@@ -1,0 +1,70 @@
+LICENCA E ORIGEM DAS FONTES DE SIMBOLOS (win11-programas)
+=========================================================
+
+As fontes geradas pelo script `gerar_fontes_simbolos.py` (`Wingdings.ttf`,
+`Webdings.ttf` e `Symbol.ttf`) sao construidas EXCLUSIVAMENTE a partir de
+fontes livres instaladas no sistema (por exemplo, em `/usr/share/fonts`),
+como:
+
+- Noto Sans Symbols / Noto Sans Symbols 2 (Google / Noto Fonts)
+- DejaVu Sans / Liberation Sans / Symbola / FreeSans (fallback livre)
+
+NENHUMA fonte da Microsoft e copiada, lida ou redistribuida.
+
+VERIFICACAO DE RESERVED FONT NAME (RFN)
+---------------------------------------
+O script `gerar_fontes_simbolos.py` inspeciona a tabela `name` (IDs 13 e 14)
+de cada fonte de origem encontrada em `/usr/share/fonts`:
+
+- Historicamente, as fontes Noto da Google sao licenciadas sob a
+  SIL Open Font License 1.1 (OFL-1.1). Em muitas distribuicoes Linux
+  (incluindo pacotes `fonts-noto-core` / `fonts-noto-extra` do Ubuntu/Debian),
+  o campo de licenca NAO declara um "Reserved Font Name" (RFN), ou declara
+  apenas o nome da fonte original.
+- Ainda assim, conforme exigido pela SIL OFL 1.1:
+  1. Os derivados gerados usam nomes distintos ou ficam restritos ao uso
+     local no prefixo Wine (`~/.local/share/win11-programas/prefixo`).
+  2. Quando o script detecta mencao a "Reserved Font Name" na fonte de
+     origem, registra isso explicitamente no arquivo gerado junto as fontes
+     (e no stdout), recomendando renomear o arquivo/familia caso haja
+     redistribuicao publica.
+  3. O texto da licenca SIL OFL 1.1 abaixo aplica-se aos glifos derivados de
+     fontes OFL.
+
+Nota: Este arquivo e o cabecalho base. Ao executar `gerar_fontes_simbolos.py`,
+um relatorio detalhado com as fontes de origem efetivamente usadas no sistema
+local, seus avisos de RFN e a lista de code points ausentes e gravado na pasta
+de saida (`FONTES-LICENCA.txt` e `FONTES-RELATORIO.txt`).
+
+------------------------------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+(Resumo das condicoes principais)
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+   in Original or Modified Versions, may be sold by itself.
+2) Original or Modified Versions of the Font Software may be bundled,
+   redistributed and/or sold with any software provided that each copy
+   contains the above copyright notice and this license. These can be
+   included either as standalone text files, embedded in the headers of
+   the Font Software, or in the appropriate renaming of files requested
+   by the Reserved Font Name.
+3) No Modified Version of the Font Software may use the Reserved Font
+   Name(s) unless explicit written permission is granted by the
+   copyright holder. This restriction does not apply to the corresponding
+   names of the respective copyright holders.
+4) The name(s) of the copyright holder or the author(s) of the Font
+   Software shall not be used to promote, endorse or advertise any
+   Modified Version, except to acknowledge the completeness of the
+   copyright and authorship information.
+5) The Font Software is provided "AS IS", WITHOUT WARRANTY OF ANY KIND,
+   EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+   MUST NOT BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+   IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+   IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+   SOFTWARE.

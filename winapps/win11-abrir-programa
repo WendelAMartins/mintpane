@@ -1,0 +1,800 @@
+#!/usr/bin/env python3
+"""
+win11-abrir-programa ARQUIVO
+Abre instaladores e programas (.exe, .msi, .bat, .lnk, .deb, .AppImage, .flatpakref)
+com verificacao por conteudo (magic bytes), aviso de seguranca estilo Windows,
+preparacao assincrona do prefixo Wine e registro de erros em ~/.cache/win11-programas/.
+
+Nunca usa shell=True.
+"""
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+
+import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gdk, GLib, Gtk
+
+BASE_DIR = os.path.expanduser("~/.local/share/win11-programas")
+PREFIXO = os.path.join(BASE_DIR, "prefixo")
+VERSAO_ARQ = os.path.join(BASE_DIR, "prefixo-versao")
+CACHE_DIR = os.path.expanduser("~/.cache/win11-programas")
+PREPARE_SCRIPT = os.path.join(SCRIPT_DIR, "preparar-prefixo.sh")
+FINALIZE_SCRIPT = os.path.join(SCRIPT_DIR, "finalizar.sh")
+ATALHOS_SCRIPT = os.path.join(SCRIPT_DIR, "atalhos.py")
+MAX_LOGS = 5
+MAX_LOG_BYTES = 1024 * 1024  # 1 MB
+
+# Codigos de cancelamento comuns (Inno Setup 2/5, MSI 1602, etc.)
+_CANCEL_CODES = {2, 5, 1602, 1603}
+_MISSING_DLL_RE = re.compile(
+    r"(?:Library|import_dll)\s+([A-Za-z0-9_.\-]+\.dll)\b",
+    re.IGNORECASE,
+)
+_REAL_ERROR_RE = re.compile(
+    r"(c0000135|import_dll|could not load|bad exe format|unhandled exception|page fault on|err:module:|err:seh:)",
+    re.IGNORECASE,
+)
+_DOTNET_DLLS = {"mscoree.dll", "mscorwks.dll", "clr.dll", "hostfxr.dll", "coreclr.dll", "msvcp140_clr0400.dll"}
+
+_ANTIVIRUS_RE = re.compile(
+    r"\b(antivirus|anti-virus|avast|avg|avira|kaspersky|norton|mcafee|bitdefender|malwarebytes|eset|nod32|panda|windows\s*defender|avgsetup|avast_free)\b",
+    re.IGNORECASE,
+)
+_INSTALLER_NAME_RE = re.compile(
+    r"(setup|install|instalador|installer|unins|patch|update|atualiz|wizard|portable|launcher)",
+    re.IGNORECASE,
+)
+
+# Magic bytes
+_OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+_ELF_MAGIC = b"\x7fELF"
+_AR_MAGIC = b"!<arch>\n"
+
+
+def _detect_file_type(path):
+    """Decide o tipo pelo conteudo (magic bytes) e usa extensao apenas como complemento."""
+    ext = os.path.splitext(path)[1].lower()
+    head = b""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(64)
+    except OSError:
+        return "desconhecido"
+
+    if ext in (".sys", ".inf"):
+        return "driver"
+    if ext == ".flatpakref":
+        return "flatpakref"
+    if ext == ".bat":
+        return "bat"
+    if ext == ".lnk":
+        return "lnk"
+
+    if head.startswith(_AR_MAGIC):
+        if b"debian-binary" in head:
+            return "deb"
+        return "desconhecido"
+    if head.startswith(_ELF_MAGIC):
+        if ext == ".appimage":
+            return "appimage"
+        # AppImage tambem tem "AI\x02" nos bytes 8..11
+        if len(head) >= 11 and head[8:11] in (b"AI\x01", b"AI\x02"):
+            return "appimage"
+        return "elf"
+    if head.startswith(_OLE_MAGIC) and ext == ".msi":
+        return "msi"
+    if head.startswith(b"MZ"):
+        return "pe"
+    return "desconhecido"
+
+
+def _inspect_pe(path):
+    """
+    Inspeciona cabecalho PE (MZ) para detectar:
+    - se e 16 bits (NE/LE)
+    - se e ARM/ARM64
+    - tentativa simples de ler CompanyName (editor) no bloco VS_VERSION_INFO
+    """
+    info = {"is_16bit": False, "is_arm": False, "publisher": ""}
+    try:
+        with open(path, "rb") as f:
+            dos = f.read(64)
+            if len(dos) < 64 or not dos.startswith(b"MZ"):
+                return info
+            pe_offset = struct.unpack_from("<I", dos, 0x3C)[0]
+            if pe_offset <= 0 or pe_offset > 16 * 1024 * 1024:
+                return info
+            f.seek(pe_offset)
+            sig = f.read(4)
+            if sig[:2] in (b"NE", b"LE"):
+                info["is_16bit"] = True
+                return info
+            if sig != b"PE\x00\x00":
+                info["is_16bit"] = True
+                return info
+            coff = f.read(20)
+            if len(coff) >= 2:
+                machine = struct.unpack_from("<H", coff, 0)[0]
+                # 0x01C0 ARM, 0x01C2 Thumb, 0x01C4 ARMv7, 0xAA64 ARM64
+                if machine in (0x01C0, 0x01C2, 0x01C4, 0xAA64):
+                    info["is_arm"] = True
+
+            # Leitura leve dos ultimos/primeiros bytes buscando CompanyName em UTF-16LE
+            f.seek(0)
+            data = f.read(min(os.path.getsize(path), 4 * 1024 * 1024))
+            marker = "CompanyName".encode("utf-16le")
+            idx = data.find(marker)
+            if idx != -1:
+                pos = idx + len(marker)
+                # Pular nulos de alinhamento
+                while pos + 2 <= len(data) and data[pos : pos + 2] == b"\x00\x00":
+                    pos += 2
+                end = pos
+                while end + 2 <= len(data) and end - pos < 160:
+                    ch = data[end : end + 2]
+                    if ch == b"\x00\x00":
+                        break
+                    end += 2
+                pub = data[pos:end].decode("utf-16le", errors="ignore").strip()
+                pub = "".join(c for c in pub if c.isprintable()).strip()
+                if 2 <= len(pub) <= 80:
+                    info["publisher"] = pub
+    except OSError:
+        pass
+    return info
+
+
+def _is_inside_prefix(path):
+    abs_p = os.path.abspath(path)
+    abs_pfx = os.path.abspath(PREFIXO)
+    return abs_p == abs_pfx or abs_p.startswith(abs_pfx + os.sep)
+
+
+def _get_downloads_dir():
+    """Retorna a pasta Downloads configurada via xdg-user-dir (fallback ~/Downloads)."""
+    if shutil.which("xdg-user-dir"):
+        try:
+            r = subprocess.run(
+                ["xdg-user-dir", "DOWNLOAD"],
+                capture_output=True, text=True, timeout=3, shell=False,
+            )
+            p = r.stdout.strip()
+            if p and os.path.isdir(p):
+                return os.path.realpath(p)
+        except Exception:
+            pass
+    fallback = os.path.expanduser("~/Downloads")
+    return os.path.realpath(fallback) if os.path.isdir(fallback) else ""
+
+
+def _needs_confirm(path, ftype):
+    if _is_inside_prefix(path):
+        return False
+    if ftype in ("msi", "appimage", "flatpakref"):
+        return True
+    dl_dir = _get_downloads_dir()
+    if dl_dir:
+        real_p = os.path.realpath(path)
+        if real_p == dl_dir or real_p.startswith(dl_dir + os.sep):
+            return True
+    if _INSTALLER_NAME_RE.search(os.path.basename(path)):
+        return True
+    return False
+
+
+def _show_msg(msg_type, title, detail):
+    dlg = Gtk.MessageDialog(
+        transient_for=None,
+        flags=Gtk.DialogFlags.MODAL,
+        message_type=msg_type,
+        buttons=Gtk.ButtonsType.OK,
+        text=title,
+    )
+    if detail:
+        dlg.format_secondary_text(detail)
+    dlg.run()
+    _fechar(dlg)
+
+
+def _confirm_open_windows(path, publisher=""):
+    name = os.path.basename(path)
+    dlg = Gtk.Dialog(
+        title="Abrir arquivo",
+        flags=Gtk.DialogFlags.MODAL,
+    )
+    dlg.set_default_size(460, -1)
+    dlg.set_position(Gtk.WindowPosition.CENTER)
+    cancel_btn = dlg.add_button("Cancelar", Gtk.ResponseType.CANCEL)
+    exec_btn = dlg.add_button("Executar", Gtk.ResponseType.YES)
+    exec_btn.get_style_context().add_class("suggested-action")
+    dlg.set_default_response(Gtk.ResponseType.CANCEL)
+    cancel_btn.grab_focus()
+
+    area = dlg.get_content_area()
+    area.set_spacing(10)
+    area.set_margin_start(18)
+    area.set_margin_end(18)
+    area.set_margin_top(16)
+    area.set_margin_bottom(10)
+
+    hdr = Gtk.Label(xalign=0)
+    hdr.set_markup("<b>Deseja abrir este arquivo?</b>")
+    area.pack_start(hdr, False, False, 0)
+
+    grid = Gtk.Grid(column_spacing=10, row_spacing=4)
+    grid.attach(Gtk.Label(label="Nome:", xalign=0), 0, 0, 1, 1)
+    nm = Gtk.Label(label=name, xalign=0)
+    nm.set_line_wrap(True)
+    grid.attach(nm, 1, 0, 1, 1)
+    grid.attach(Gtk.Label(label="Editor:", xalign=0), 0, 1, 1, 1)
+    grid.attach(Gtk.Label(label=publisher or "Editor desconhecido", xalign=0), 1, 1, 1, 1)
+    area.pack_start(grid, False, False, 0)
+
+    warn = Gtk.Label(
+        label=(
+            "Atenção: programas baixados fora da Loja de Aplicativos podem conter "
+            "vírus ou causar alterações indesejadas. Só execute se você confiar na origem."
+        ),
+        xalign=0,
+    )
+    warn.set_line_wrap(True)
+    area.pack_start(warn, False, False, 0)
+
+    dlg.show_all()
+    cancel_btn.grab_focus()
+    resp = dlg.run()
+    _fechar(dlg)
+    return resp == Gtk.ResponseType.YES
+
+
+def _confirm_simple(title, text, ok_label="Continuar"):
+    dlg = Gtk.MessageDialog(
+        transient_for=None,
+        flags=Gtk.DialogFlags.MODAL,
+        message_type=Gtk.MessageType.QUESTION,
+        buttons=Gtk.ButtonsType.NONE,
+        text=title,
+    )
+    dlg.format_secondary_text(text)
+    cancel_btn = dlg.add_button("Cancelar", Gtk.ResponseType.CANCEL)
+    dlg.add_button(ok_label, Gtk.ResponseType.YES)
+    dlg.set_default_response(Gtk.ResponseType.CANCEL)
+    cancel_btn.grab_focus()
+    resp = dlg.run()
+    _fechar(dlg)
+    return resp == Gtk.ResponseType.YES
+
+
+def _rotate_logs():
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    logs = sorted(
+        (os.path.join(CACHE_DIR, f) for f in os.listdir(CACHE_DIR) if f.endswith(".log")),
+        key=lambda p: os.path.getmtime(p),
+        reverse=True,
+    )
+    for old in logs[MAX_LOGS:]:
+        try:
+            os.remove(old)
+        except OSError:
+            pass
+
+
+def _make_log_path(name):
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", name).strip("-") or "programa"
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    return os.path.join(CACHE_DIR, f"{stamp}-{slug}.log")
+
+
+def _truncate_log(path):
+    try:
+        if os.path.isfile(path) and os.path.getsize(path) > MAX_LOG_BYTES:
+            with open(path, "r+b") as f:
+                f.truncate(MAX_LOG_BYTES)
+    except OSError:
+        pass
+
+
+def _write_log(name, content):
+    path = _make_log_path(name)
+    data = content.encode("utf-8", errors="replace")[:MAX_LOG_BYTES]
+    with open(path, "wb") as f:
+        f.write(data)
+    _rotate_logs()
+    return path
+
+
+def _read_log_tail(path, max_bytes=MAX_LOG_BYTES):
+    try:
+        with open(path, "rb") as f:
+            data = f.read(max_bytes)
+        return data.decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def _diagnose_wine_failure(rc, log_text):
+    """
+    Identifica se a falha e real (nao cancelamento do instalador) e traduz a causa.
+    Retorna (eh_erro_real, mensagem_explicativa).
+    """
+    low = (log_text or "").lower()
+    if rc == 53 or "c0000135" in low:
+        m = _MISSING_DLL_RE.search(log_text or "")
+        if m:
+            dll = m.group(1)
+            if dll.lower() in _DOTNET_DLLS:
+                return True, f"Este programa precisa do Microsoft .NET para funcionar (DLL ausente: {dll})."
+            return True, f"Falta uma biblioteca necessária para abrir o programa (DLL ausente: {dll})."
+        return True, "Falta uma biblioteca (DLL) necessária para abrir o programa."
+
+    m = _MISSING_DLL_RE.search(log_text or "")
+    if m and ("not found" in low or "import_dll" in low or "could not load" in low):
+        dll = m.group(1)
+        if dll.lower() in _DOTNET_DLLS:
+            return True, f"Este programa precisa do Microsoft .NET para funcionar (DLL ausente: {dll})."
+        return True, f"Falta uma biblioteca necessária para abrir o programa (DLL ausente: {dll})."
+
+    if "bad exe format" in low or "shellexecuteex" in low:
+        return True, "O arquivo executável parece estar corrompido ou em um formato incompatível."
+    if "unhandled exception" in low or "page fault on" in low:
+        return True, "O programa encontrou um erro inesperado ao iniciar."
+    if "could not load" in low:
+        return True, "O Wine não conseguiu carregar um componente necessário para o programa."
+
+    if rc in _CANCEL_CODES:
+        return False, ""
+    if _REAL_ERROR_RE.search(log_text or ""):
+        return True, f"O programa fechou com erro ao iniciar (código {rc})."
+    return False, ""
+
+
+def _show_error_with_log(title, detail, log_path):
+    dlg = Gtk.MessageDialog(
+        transient_for=None,
+        flags=Gtk.DialogFlags.MODAL,
+        message_type=Gtk.MessageType.ERROR,
+        buttons=Gtk.ButtonsType.NONE,
+        text=title,
+    )
+    dlg.format_secondary_text(detail)
+    dlg.add_button("Ver registro", Gtk.ResponseType.HELP)
+    dlg.add_button("Fechar", Gtk.ResponseType.CLOSE)
+    resp = dlg.run()
+    _fechar(dlg)
+    if resp == Gtk.ResponseType.HELP and os.path.isfile(log_path):
+        try:
+            subprocess.Popen(["xdg-open", log_path], start_new_session=True)
+        except OSError:
+            pass
+
+
+def _prefix_ready():
+    return os.path.isfile(os.path.join(PREFIXO, "system.reg")) and os.path.isfile(VERSAO_ARQ)
+
+
+def _fechar(janela):
+    """Fecha ja na tela; sem isto a janela fica pintada enquanto o Wine abre."""
+    janela.destroy()
+    while Gtk.events_pending():
+        Gtk.main_iteration_do(False)
+    Gdk.Display.get_default().sync()
+
+
+def _run_with_progress(title, subtitle, cmd):
+    """Executa `cmd` em thread com janela de espera sem travar a interface."""
+    result = {"rc": 1, "err": ""}
+    win = Gtk.Window(title=title)
+    win.set_default_size(400, 120)
+    win.set_position(Gtk.WindowPosition.CENTER)
+    win.set_deletable(False)
+
+    vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+    vbox.set_margin_start(20)
+    vbox.set_margin_end(20)
+    vbox.set_margin_top(20)
+    vbox.set_margin_bottom(20)
+    lbl = Gtk.Label(label=title, xalign=0)
+    sub = Gtk.Label(label=subtitle, xalign=0)
+    sub.set_line_wrap(True)
+    pb = Gtk.ProgressBar()
+    vbox.pack_start(lbl, False, False, 0)
+    vbox.pack_start(sub, False, False, 0)
+    vbox.pack_start(pb, False, False, 0)
+    win.add(vbox)
+    win.show_all()
+
+    pulse_id = GLib.timeout_add(120, lambda: (pb.pulse(), True)[1])
+
+    def _worker():
+        try:
+            r = subprocess.run(
+                cmd,
+                capture_output=True, text=True, shell=False,
+            )
+            result["rc"] = r.returncode
+            result["err"] = (r.stderr or r.stdout or "").strip()
+        except FileNotFoundError:
+            result["rc"] = 127
+            result["err"] = f"Comando não encontrado: {cmd[0]}"
+        except Exception as e:
+            result["rc"] = 1
+            result["err"] = str(e)
+        GLib.idle_add(_done)
+
+    def _done():
+        GLib.source_remove(pulse_id)
+        win.destroy()
+        Gtk.main_quit()
+        return False
+
+    threading.Thread(target=_worker, daemon=True).start()
+    Gtk.main()
+    return result["rc"], result["err"]
+
+
+def _prepare_prefix_with_ui():
+    """Executa preparar-prefixo.sh em thread com janela de espera sem travar a UI."""
+    return _run_with_progress(
+        "Preparando para programas do Windows...",
+        "Isso só acontece na primeira vez e pode levar alguns instantes.",
+        ["bash", PREPARE_SCRIPT],
+    )
+
+
+def _is_wineserver_active(prefix):
+    """Verifica se ha algum wineserver ativo para o WINEPREFIX informado (sem iniciar Wine)."""
+    target_real = os.path.realpath(prefix)
+    try:
+        for entry in os.listdir("/proc"):
+            if not entry.isdigit():
+                continue
+            comm_path = f"/proc/{entry}/comm"
+            env_path = f"/proc/{entry}/environ"
+            try:
+                with open(comm_path, "r", encoding="utf-8", errors="ignore") as f:
+                    if f.read().strip() != "wineserver":
+                        continue
+                with open(env_path, "rb") as f:
+                    raw = f.read()
+                for item in raw.split(b"\x00"):
+                    if item.startswith(b"WINEPREFIX="):
+                        val = item[11:].decode("utf-8", errors="ignore")
+                        if os.path.realpath(val) == target_real:
+                            return True
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return False
+
+
+def _cleanup_old_temp_drives():
+    """Remove unidades temporarias antigas (D:..Y:) somente se nenhum wineserver estiver ativo."""
+    dosdev = os.path.join(PREFIXO, "dosdevices")
+    if not os.path.isdir(dosdev):
+        return
+    if _is_wineserver_active(PREFIXO):
+        return
+    for letter in "defghijklmnopqrstuvwxy":
+        link_path = os.path.join(dosdev, f"{letter}:")
+        if os.path.islink(link_path):
+            try:
+                os.unlink(link_path)
+            except OSError:
+                pass
+
+
+def _create_temp_drive(folder):
+    """
+    Cria uma unidade temporaria em dosdevices/ apontando para `folder`
+    para manter Z: desativado sem quebrar instaladores fora de Downloads/Documentos.
+    Retorna (letra_drive, caminho_symlink) ou (None, None).
+    """
+    dosdev = os.path.join(PREFIXO, "dosdevices")
+    if not os.path.isdir(dosdev):
+        return None, None
+    for letter in "yxwvutsrqponmlkjihgfed":
+        link_path = os.path.join(dosdev, f"{letter}:")
+        if not os.path.exists(link_path) and not os.path.islink(link_path):
+            try:
+                os.symlink(folder, link_path)
+                return letter, link_path
+            except OSError:
+                continue
+    return None, None
+
+
+def _finalizar_depois(pid, temp_link):
+    """Entrega ao finalizar.sh: esperar o Wine, soltar a unidade temporaria, ajustar atalhos."""
+    if not os.path.isfile(FINALIZE_SCRIPT):
+        return
+    try:
+        subprocess.Popen(
+            ["bash", FINALIZE_SCRIPT, str(pid), PREFIXO, temp_link or "", ATALHOS_SCRIPT],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError:
+        pass
+
+
+def _run_wine(path, ftype):
+    if not shutil.which("wine"):
+        _show_msg(
+            Gtk.MessageType.ERROR,
+            "Suporte a programas do Windows não instalado",
+            "O Wine não foi encontrado neste computador.\n\n"
+            "Para instalar, rode no terminal:\n"
+            "sudo bash ~/.local/share/win11-sistema/preparar-programas.sh",
+        )
+        return 127
+
+    if not _prefix_ready():
+        rc, err = _prepare_prefix_with_ui()
+        if rc != 0:
+            _show_msg(
+                Gtk.MessageType.ERROR,
+                "Não foi possível preparar o ambiente",
+                err or "Falha ao executar preparar-prefixo.sh.",
+            )
+            return rc
+
+    # Limpar unidades temporarias antigas se nao houver wineserver desse prefixo ativo
+    _cleanup_old_temp_drives()
+
+    work_dir = os.path.dirname(os.path.abspath(path))
+    file_name = os.path.basename(path)
+    temp_link = None
+    target_arg = os.path.abspath(path)
+
+    env = dict(os.environ)
+    env["WINEPREFIX"] = PREFIXO
+    env["WINEARCH"] = "win64"
+    env["WINEDEBUG"] = "-all,err+module,err+seh"
+
+    # Criar unidade temporaria somente se o arquivo estiver fora do prefixo
+    if not _is_inside_prefix(path):
+        letter, temp_link = _create_temp_drive(work_dir)
+        if letter:
+            target_arg = f"{letter.upper()}:\\{file_name}"
+            if '"' in file_name and shutil.which("winepath"):
+                try:
+                    r_wp = subprocess.run(
+                        ["winepath", "-w", os.path.abspath(path)],
+                        env=env, capture_output=True, text=True, timeout=5, shell=False,
+                    )
+                    wp_out = (r_wp.stdout or "").strip()
+                    if r_wp.returncode == 0 and wp_out:
+                        target_arg = wp_out
+                except Exception:
+                    pass
+
+    if ftype == "msi":
+        cmd = ["wine", "msiexec", "/i", target_arg]
+    elif ftype == "bat":
+        cmd = ["wine", "cmd", "/c", target_arg]
+    elif ftype == "lnk":
+        cmd = ["wine", "start", "/wait", target_arg]
+    else:
+        cmd = ["wine", target_arg]
+
+    log_path = _make_log_path(file_name)
+    _rotate_logs()
+    start_ts = time.monotonic()
+    log_fh = None
+    try:
+        log_fh = open(log_path, "wb")
+        log_fh.write(
+            f"Arquivo: {path}\nComando: {cmd}\n\n".encode("utf-8", errors="replace")
+        )
+        log_fh.flush()
+        proc = subprocess.Popen(
+            cmd,
+            cwd=work_dir,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=log_fh,
+            stderr=subprocess.STDOUT,
+            shell=False,
+        )
+        # Fechar o descritor no processo Python; o filho mantem o seu proprio fd aberto
+        log_fh.close()
+        log_fh = None
+
+        # Aguardar ate 10s para capturar falhas imediatas sem PIPE (sem deadlock)
+        try:
+            rc = proc.wait(timeout=10)
+            elapsed = time.monotonic() - start_ts
+        except subprocess.TimeoutExpired:
+            # Continua rodando: nao manter Python+GTK residente em memoria
+            _finalizar_depois(proc.pid, temp_link)
+            return 0
+
+        _truncate_log(log_path)
+
+        # O instalador pode ter aberto outro processo e saido: a limpeza espera o Wine
+        # fechar de verdade, sem prazo, fora deste processo.
+        _finalizar_depois(proc.pid, temp_link)
+
+        if rc == 0:
+            try:
+                os.remove(log_path)
+            except OSError:
+                pass
+            return 0
+
+        log_text = _read_log_tail(log_path)
+        is_real_err, err_msg = _diagnose_wine_failure(rc, log_text)
+        if not is_real_err:
+            # Cancelamento do instalador (ex.: Inno 2/5, MSI 1602) ou saida sem falha real
+            try:
+                os.remove(log_path)
+            except OSError:
+                pass
+            return rc
+
+        if elapsed < 10.5:
+            _show_error_with_log(
+                "Não foi possível abrir o programa",
+                f"'{file_name}': {err_msg}\n"
+                "Você pode abrir o registro técnico para ver mais detalhes.",
+                log_path,
+            )
+        return rc
+    except Exception as e:
+        if log_fh is not None:
+            try:
+                log_fh.close()
+            except OSError:
+                pass
+        if temp_link and os.path.islink(temp_link):
+            try:
+                os.unlink(temp_link)
+            except OSError:
+                pass
+        log_path = _write_log(file_name, str(e))
+        _show_error_with_log(
+            "Não foi possível abrir o programa",
+            str(e),
+            log_path,
+        )
+        return 1
+
+
+def main(argv):
+    if len(argv) < 2 or not argv[1].strip():
+        _show_msg(Gtk.MessageType.INFO, "Abrir programa", "Use: win11-abrir-programa ARQUIVO")
+        return 1
+
+    path = os.path.abspath(argv[1])
+    if not os.path.exists(path):
+        _show_msg(Gtk.MessageType.ERROR, "Arquivo não encontrado", f"O arquivo não existe:\n{path}")
+        return 1
+
+    name = os.path.basename(path)
+    ftype = _detect_file_type(path)
+
+    # Drivers e antivírus não funcionam no Linux
+    if ftype == "driver":
+        _show_msg(
+            Gtk.MessageType.WARNING,
+            "Driver do Windows não suportado",
+            f"'{name}' é um driver de hardware do Windows (.sys/.inf). Drivers não funcionam no Linux.",
+        )
+        return 1
+    if _ANTIVIRUS_RE.search(name):
+        _show_msg(
+            Gtk.MessageType.WARNING,
+            "Antivírus do Windows não suportado",
+            f"'{name}' parece ser um antivírus do Windows. Antivírus do Windows não funcionam corretamente no Linux.",
+        )
+        return 1
+
+    # Formatos nativos do Linux
+    if ftype == "deb":
+        try:
+            subprocess.Popen(["captain", path], start_new_session=True)
+            return 0
+        except FileNotFoundError:
+            _show_msg(
+                Gtk.MessageType.ERROR,
+                "Instalador .deb não encontrado",
+                "O programa 'captain' não está instalado neste sistema.",
+            )
+            return 127
+
+    if ftype == "appimage":
+        if not _confirm_simple(
+            "Executar AppImage?",
+            f"Deseja marcar '{name}' como executável e abrir este aplicativo?\n\n"
+            "Só execute arquivos de fontes confiáveis.",
+            ok_label="Executar",
+        ):
+            return 0
+        try:
+            mode = os.stat(path).st_mode
+            os.chmod(path, mode | 0o111)
+            subprocess.Popen([path], cwd=os.path.dirname(path), start_new_session=True)
+            return 0
+        except OSError as e:
+            _show_msg(Gtk.MessageType.ERROR, "Erro ao executar AppImage", str(e))
+            return 1
+
+    if ftype == "flatpakref":
+        if not _confirm_simple(
+            "Instalar aplicativo Flatpak?",
+            f"Deseja instalar o aplicativo descrito em '{name}' para o seu usuário?",
+            ok_label="Instalar",
+        ):
+            return 0
+        rc, err = _run_with_progress(
+            "Instalando aplicativo Flatpak...",
+            f"Instalando '{name}'. Isso pode levar alguns minutos dependendo da internet.",
+            ["flatpak", "install", "--user", "--from", "-y", path],
+        )
+        if rc == 127:
+            _show_msg(Gtk.MessageType.ERROR, "Flatpak não encontrado", "Instale o Flatpak para abrir arquivos .flatpakref.")
+        elif rc != 0:
+            _show_msg(
+                Gtk.MessageType.ERROR,
+                "Não foi possível instalar o Flatpak",
+                err or "Ocorreu um erro durante a instalação.",
+            )
+        else:
+            _show_msg(
+                Gtk.MessageType.INFO,
+                "Aplicativo instalado",
+                f"'{name}' foi instalado com sucesso.",
+            )
+        return rc
+
+    # Formatos Windows
+    if ftype in ("pe", "msi", "bat", "lnk"):
+        publisher = ""
+        if ftype == "pe":
+            pe = _inspect_pe(path)
+            if pe["is_16bit"]:
+                _show_msg(
+                    Gtk.MessageType.WARNING,
+                    "Programa de 16 bits não suportado",
+                    f"'{name}' parece ser um programa antigo de 16 bits. Não funciona diretamente no Wine 64 bits.",
+                )
+                return 1
+            if pe["is_arm"]:
+                _show_msg(
+                    Gtk.MessageType.WARNING,
+                    "Programa ARM não suportado",
+                    f"'{name}' foi feito para processadores ARM e não funciona em computadores x86/64 comuns.",
+                )
+                return 1
+            publisher = re.sub(r"\s*[<(]?\S+@\S+", "", pe["publisher"]).strip()
+
+        if _needs_confirm(path, ftype):
+            if not _confirm_open_windows(path, publisher=publisher):
+                return 0
+
+        return _run_wine(path, ftype)
+
+    _show_msg(
+        Gtk.MessageType.INFO,
+        "Tipo de arquivo não suportado",
+        f"Não foi possível identificar '{name}' como um instalador ou programa compatível.",
+    )
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

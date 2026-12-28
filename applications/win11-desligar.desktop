@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Desligar / Reiniciar
+GenericName=Menu de Energia
+Comment=Desligar, reiniciar, suspender, bloquear tela ou sair da sessão
+Exec=@HOME@/.local/bin/win11-power-menu
+Icon=system-shutdown
+Terminal=false
+Categories=System;Utility;
+Keywords=desligar;reiniciar;suspender;bloquear;sair;energia;power;shutdown;reboot;logout;
+StartupNotify=false

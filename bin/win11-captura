@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""Captura de tela como no Windows: salva em Imagens/Capturas de tela E deixa pronta para Ctrl+V.
+Uso: win11-captura [regiao|janela|tela]. O processo so vive enquanto a imagem estiver na area
+de transferencia (no X11 quem copiou precisa continuar aberto) e sai quando algo novo e copiado."""
+import datetime, os, subprocess, sys
+import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk, Gdk, GdkPixbuf, GLib
+
+modo = {"regiao": "-r", "janela": "-w", "tela": "-f"}.get((sys.argv[1:] or ["regiao"])[0], "-r")
+base = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) or os.path.expanduser("~")
+pasta = os.path.join(base, "Capturas de tela")
+os.makedirs(pasta, exist_ok=True)
+nome_base = datetime.datetime.now().strftime("Captura de tela %Y-%m-%d %H%M%S")
+arq = os.path.join(pasta, f"{nome_base}.png")
+n = 1
+while os.path.exists(arq):
+    arq = os.path.join(pasta, f"{nome_base}-{n}.png")
+    n += 1
+subprocess.run(["xfce4-screenshooter", modo, "-s", arq], stderr=subprocess.DEVNULL)
+if not os.path.exists(arq):
+    sys.exit(0)  # a pessoa cancelou com Esc
+clip = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+clip.set_image(GdkPixbuf.Pixbuf.new_from_file(arq))
+Gdk.flush()
+nosso = [False]
+
+
+def dono_mudou(_c, ev):
+    # o 1o evento e a nossa propria copia; o seguinte significa que outro programa copiou algo
+    if nosso[0]:
+        Gtk.main_quit()
+    nosso[0] = True
+
+
+clip.connect("owner-change", dono_mudou)
+try:
+    subprocess.run(["notify-send", "-i", arq, "Captura de tela copiada e salva",
+                    "Cole com Ctrl+V ou abra Imagens > Capturas de tela."], stderr=subprocess.DEVNULL, timeout=3)
+except (OSError, subprocess.SubprocessError):
+    pass
+Gtk.main()

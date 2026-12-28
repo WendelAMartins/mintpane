@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Lançador do Explorador: um só processo para todas as janelas."""
+import os
+import sys
+import time
+
+from gi.repository import Gio, GLib, GObject
+
+_lib = os.environ.get("WIN11_EXPLORER_LIB") or os.path.expanduser("~/.local/share/win11-explorer")
+
+
+class Unico(Gio.Application):
+    __gsignals__ = {"abrir-janela": (GObject.SignalFlags.RUN_LAST, None, (object, str))}
+
+    def __init__(self):
+        super().__init__(application_id=os.environ.get("WIN11_EXPLORER_ID", "br.win11.Explorer"))
+        acao = Gio.SimpleAction.new("abrir", GLib.VariantType.new("(ass)"))
+        acao.connect("activate", lambda _a, v: self.emit("abrir-janela", *v.unpack()))
+        self.add_action(acao)
+
+
+def _absoluto(a):
+    if a.startswith("-") or "://" in a or a.startswith("trash:") or a.startswith("computer:"):
+        return a
+    return os.path.abspath(os.path.expanduser(a))
+
+
+if __name__ == "__main__":
+    so_servico = sys.argv[1:] == ["--servico"]  # chamado pelo D-Bus
+    args = [] if so_servico else [_absoluto(a) for a in sys.argv[1:]]
+    app = None
+    try:
+        app = Unico()
+        app.register(None)
+        if app.get_is_remote():
+            # Já existe um Explorador aberto: ele abre a janela (bem mais rápido)
+            if so_servico:
+                # Outra instância está subindo: espera ela assumir o nome pedido pelo D-Bus
+                for _ in range(50):
+                    r = app.get_dbus_connection().call_sync(
+                        "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                        "NameHasOwner", GLib.Variant("(s)", ("org.xfce.FileManager",)),
+                        None, Gio.DBusCallFlags.NONE, 1000, None)
+                    if r.unpack()[0]:
+                        break
+                    time.sleep(0.1)
+                sys.exit(0)
+            sid = os.environ.get("DESKTOP_STARTUP_ID", "")
+            app.activate_action("abrir", GLib.Variant("(ass)", (args, sid)))
+            app.get_dbus_connection().flush_sync(None)
+            sys.exit(0)
+    except GLib.Error:
+        app = None  # sem D-Bus: abre sozinho
+    sys.path.insert(0, _lib)
+    import explorador
+
+    explorador.main(args, app, so_servico)

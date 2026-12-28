@@ -1,0 +1,239 @@
+# Tema Plymouth leve 'win11' (fundo preto, janela azul, circulo de pontos).
+# Sem rotacao de bitmap em tempo de execucao para ser leve em CPU modesta.
+
+Window.SetBackgroundTopColor(0.0, 0.0, 0.0);
+Window.SetBackgroundBottomColor(0.0, 0.0, 0.0);
+
+screen_w = Window.GetWidth();
+screen_h = Window.GetHeight();
+screen_x = Window.GetX();
+screen_y = Window.GetY();
+center_x = screen_x + screen_w / 2;
+center_y = screen_y + screen_h / 2;
+
+PI = 3.14159265;
+
+# --- Logo (janela azul de 4 quadros) ---
+logo.image = Image("logo.png");
+logo.sprite = Sprite(logo.image);
+logo.x = center_x - logo.image.GetWidth() / 2;
+logo.y = center_y - logo.image.GetHeight() / 2 - 48;
+logo.sprite.SetPosition(logo.x, logo.y, 10);
+
+# --- Texto de status: "Iniciando" ou "Desligando" ---
+mode = Plymouth.GetMode();
+if (mode == "shutdown" || mode == "reboot") {
+    status.image = Image("desligando.png");
+} else {
+    status.image = Image("iniciando.png");
+}
+status.sprite = Sprite(status.image);
+status.x = center_x - status.image.GetWidth() / 2;
+status.y = center_y + 72;
+status.sprite.SetPosition(status.x, status.y, 10);
+
+# --- Circulo de pontinhos girando (6 sprites leves do mesmo PNG) ---
+DOT_COUNT = 6;
+DOT_RADIUS = 16;
+spinner_cy = center_y + 38;
+dot_base = Image("dot.png");
+dot_half_w = dot_base.GetWidth() / 2;
+dot_half_h = dot_base.GetHeight() / 2;
+
+i = 0;
+while (i < DOT_COUNT) {
+    spinner.sprite[i] = Sprite(dot_base);
+    angle = (i * 2.0 * PI) / DOT_COUNT;
+    dx = center_x + Math.Cos(angle) * DOT_RADIUS - dot_half_w;
+    dy = spinner_cy + Math.Sin(angle) * DOT_RADIUS - dot_half_h;
+    spinner.sprite[i].SetPosition(dx, dy, 10);
+    spinner.sprite[i].SetOpacity(0.2);
+    i++;
+}
+
+spinner.frame = 0;
+spinner.tick = 0;
+spinner.visible = 1;
+
+fun set_spinner_visibility(visible) {
+    spinner.visible = visible;
+    k = 0;
+    while (k < DOT_COUNT) {
+        if (!visible) {
+            spinner.sprite[k].SetOpacity(0.0);
+        }
+        k++;
+    }
+}
+
+fun refresh_callback() {
+    if (!spinner.visible) {
+        return;
+    }
+
+    # Atualiza ~16x/s (a cada 3 ticks) para poupar CPU.
+    spinner.tick++;
+    if (spinner.tick < 3) {
+        return;
+    }
+    spinner.tick = 0;
+
+    k = 0;
+    while (k < DOT_COUNT) {
+        dist = (spinner.frame - k + DOT_COUNT) % DOT_COUNT;
+        if (dist == 0) {
+            op = 1.0;
+        } else if (dist == 1) {
+            op = 0.72;
+        } else if (dist == 2) {
+            op = 0.45;
+        } else {
+            op = 0.18;
+        }
+        spinner.sprite[k].SetOpacity(op);
+        k++;
+    }
+    spinner.frame = (spinner.frame + 1) % DOT_COUNT;
+}
+
+Plymouth.SetRefreshFunction(refresh_callback);
+
+# --- Mensagens do sistema e fsck ---
+msg.sprite = Sprite();
+msg.sprite.SetPosition(center_x, status.y + 44, 15);
+
+fun show_message(text) {
+    if (!text || text == "") {
+        msg.sprite.SetOpacity(0.0);
+        return;
+    }
+    msg.image = Image.Text(text, 0.80, 0.80, 0.80);
+    msg.sprite.SetImage(msg.image);
+    msg.sprite.SetPosition(center_x - msg.image.GetWidth() / 2, status.y + 44, 15);
+    msg.sprite.SetOpacity(1.0);
+}
+
+Plymouth.SetMessageFunction(show_message);
+
+# --- Suporte a senha de disco (LUKS) e perguntas ---
+dialog.box_image = Image("box.png");
+dialog.bullet_image = Image("bullet.png");
+dialog.box_sprite = Sprite(dialog.box_image);
+dialog.prompt_sprite = Sprite();
+dialog.entry_sprite = Sprite();
+
+dialog.box_x = center_x - dialog.box_image.GetWidth() / 2;
+dialog.box_y = center_y + 24;
+dialog.box_sprite.SetPosition(dialog.box_x, dialog.box_y, 20);
+dialog.box_sprite.SetOpacity(0.0);
+dialog.prompt_sprite.SetOpacity(0.0);
+dialog.entry_sprite.SetOpacity(0.0);
+
+dialog.max_bullets = 24;
+
+fun hide_bullets() {
+    if (!dialog.bullets) {
+        return;
+    }
+    b = 0;
+    while (b < dialog.max_bullets) {
+        if (dialog.bullets[b]) {
+            dialog.bullets[b].SetOpacity(0.0);
+        }
+        b++;
+    }
+}
+
+fun display_normal_callback() {
+    dialog.box_sprite.SetOpacity(0.0);
+    dialog.prompt_sprite.SetOpacity(0.0);
+    dialog.entry_sprite.SetOpacity(0.0);
+    hide_bullets();
+    status.sprite.SetOpacity(1.0);
+    set_spinner_visibility(1);
+}
+
+fun display_password_callback(prompt, bullets) {
+    set_spinner_visibility(0);
+    status.sprite.SetOpacity(0.0);
+    dialog.entry_sprite.SetOpacity(0.0);
+
+    if (!prompt || prompt == "") {
+        prompt = "Digite a senha do disco:";
+    }
+
+    dialog.prompt_image = Image.Text(prompt, 0.94, 0.94, 0.94);
+    dialog.prompt_sprite.SetImage(dialog.prompt_image);
+    dialog.prompt_sprite.SetPosition(
+        center_x - dialog.prompt_image.GetWidth() / 2,
+        dialog.box_y - 30,
+        22
+    );
+    dialog.prompt_sprite.SetOpacity(1.0);
+    dialog.box_sprite.SetOpacity(1.0);
+
+    hide_bullets();
+    count = bullets;
+    if (count > dialog.max_bullets) {
+        count = dialog.max_bullets;
+    }
+
+    step = 11;
+    start_x = dialog.box_x + 18;
+    bullet_y = dialog.box_y + (dialog.box_image.GetHeight() - dialog.bullet_image.GetHeight()) / 2;
+    b = 0;
+    while (b < count) {
+        if (!dialog.bullets[b]) {
+            dialog.bullets[b] = Sprite(dialog.bullet_image);
+        }
+        dialog.bullets[b].SetPosition(start_x + b * step, bullet_y, 24);
+        dialog.bullets[b].SetOpacity(1.0);
+        b++;
+    }
+}
+
+fun display_question_callback(prompt, entry) {
+    set_spinner_visibility(0);
+    status.sprite.SetOpacity(0.0);
+    hide_bullets();
+
+    if (!prompt || prompt == "") {
+        prompt = "Confirmacao:";
+    }
+
+    dialog.prompt_image = Image.Text(prompt, 0.94, 0.94, 0.94);
+    dialog.prompt_sprite.SetImage(dialog.prompt_image);
+    dialog.prompt_sprite.SetPosition(
+        center_x - dialog.prompt_image.GetWidth() / 2,
+        dialog.box_y - 30,
+        22
+    );
+    dialog.prompt_sprite.SetOpacity(1.0);
+    dialog.box_sprite.SetOpacity(1.0);
+
+    if (entry && entry != "") {
+        dialog.entry_image = Image.Text(entry, 0.96, 0.96, 0.96);
+        dialog.entry_sprite.SetImage(dialog.entry_image);
+        dialog.entry_sprite.SetPosition(
+            dialog.box_x + 16,
+            dialog.box_y + (dialog.box_image.GetHeight() - dialog.entry_image.GetHeight()) / 2,
+            24
+        );
+        dialog.entry_sprite.SetOpacity(1.0);
+    } else {
+        dialog.entry_sprite.SetOpacity(0.0);
+    }
+}
+
+Plymouth.SetDisplayNormalFunction(display_normal_callback);
+Plymouth.SetDisplayPasswordFunction(display_password_callback);
+Plymouth.SetDisplayQuestionFunction(display_question_callback);
+
+# --- Saida limpa ---
+fun quit_callback() {
+    set_spinner_visibility(0);
+    status.sprite.SetOpacity(0.0);
+    logo.sprite.SetOpacity(0.0);
+}
+
+Plymouth.SetQuitFunction(quit_callback);

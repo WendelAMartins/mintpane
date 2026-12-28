@@ -1,0 +1,23 @@
+[Desktop Entry]
+Type=Application
+Name=Explorador de Arquivos
+Name[pt_BR]=Explorador de Arquivos
+Comment=Navegar e gerenciar arquivos e pastas
+Comment[pt_BR]=Navegar e gerenciar arquivos e pastas
+Exec=@HOME@/.local/bin/win11-explorer %U
+Icon=system-file-manager
+Terminal=false
+StartupNotify=true
+Categories=System;Core;GTK;FileTools;FileManager;
+MimeType=inode/directory;
+Actions=open-computer;open-trash;
+
+[Desktop Action open-computer]
+Name=Este Computador
+Name[pt_BR]=Este Computador
+Exec=@HOME@/.local/bin/win11-este-computador
+
+[Desktop Action open-trash]
+Name=Lixeira
+Name[pt_BR]=Lixeira
+Exec=@HOME@/.local/bin/win11-explorer trash:///

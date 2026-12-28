@@ -1,0 +1,14 @@
+[Desktop Entry]
+Name=Loja de Aplicativos
+Name[pt_BR]=Loja de Aplicativos
+Comment=Instalar e remover programas facilmente
+Comment[pt_BR]=Instalar e remover programas facilmente
+Keywords=program;software;store;repository;package;add;install;uninstall;remove;apps;applications;games;flatpak;
+Exec=mintinstall
+Icon=mintinstall
+Terminal=false
+Type=Application
+Encoding=UTF-8
+Categories=Application;System;Settings;XFCE;X-XFCE-SettingsDialog;X-XFCE-SystemSettings;
+NotShowIn=KDE;
+StartupNotify=true

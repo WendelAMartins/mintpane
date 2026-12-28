@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Win11
+Description=Tema leve de inicializacao e desligamento com janela azul e circulo de pontos
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/win11
+ScriptFile=/usr/share/plymouth/themes/win11/win11.script
