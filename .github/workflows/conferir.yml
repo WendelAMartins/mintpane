@@ -53,3 +53,7 @@ jobs:
               sys.exit(1)
           print(f"Total verificado: {len(arquivos)} arquivo(s) Python.")
           PY
+      - name: Testes unitarios (sem X11/GTK)
+        run: python3 -m unittest -v testes/teste_unitario.py
+      - name: ShellCheck (erros)
+        run: find . -path './.git' -prune -o -type f -name '*.sh' -print0 | xargs -0 -r shellcheck -S error
