@@ -1,8 +1,8 @@
 [Desktop Entry]
 Name=Gerenciador de Tarefas
 Name[pt_BR]=Gerenciador de Tarefas
-Comment=Monitorar processos e uso de memória
-Comment[pt_BR]=Monitorar processos e uso de memória
+Comment=Processos, desempenho e programas que iniciam com o computador
+Comment[pt_BR]=Processos, desempenho e programas que iniciam com o computador
 GenericName=Task Manager
 GenericName[ar]=مدير المهام
 GenericName[ast]=Xestor de xeres
@@ -58,7 +58,7 @@ GenericName[vi]=Quản lý tác vụ
 GenericName[zh_CN]=任务管理器
 GenericName[zh_HK]=工作管理員
 GenericName[zh_TW]=工作管理員
-Exec=xfce4-taskmanager
+Exec=@HOME@/.local/bin/win11-tarefas
 Icon=org.xfce.taskmanager
 Terminal=false
 StartupNotify=true

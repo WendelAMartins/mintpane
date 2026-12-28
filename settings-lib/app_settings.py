@@ -761,7 +761,7 @@ class Win11SettingsApp(Gtk.Window):
                 "Solução de problemas",
                 "Abrir o Gerenciador de Tarefas para ver processos e uso de memória",
                 "utilities-system-monitor",
-                on_click=lambda *_: self.launch(["xfce4-taskmanager"]),
+                on_click=lambda *_: self.launch([os.path.expanduser("~/.local/bin/win11-tarefas")]),
             ),
             False, False, 0,
         )

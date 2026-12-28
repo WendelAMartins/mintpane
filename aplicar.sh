@@ -195,6 +195,29 @@ else
     exit 1
 fi
 
+# Biblioteca do app Gerenciador de Tarefas (somente *.py, sem __pycache__)
+TAREFAS_DST="$HOME/.local/share/win11-tarefas"
+if [[ -d "$SCRIPT_DIR/tarefas-lib" ]]; then
+    mkdir -p "$TAREFAS_DST"
+    rm -rf "$TAREFAS_DST/__pycache__"
+    TAREFAS_COUNT=0
+    for f in "$SCRIPT_DIR/tarefas-lib/"*.py; do
+        [[ -f "$f" ]] || continue
+        base="$(basename "$f")"
+        cp -a "$f" "$TAREFAS_DST/$base"
+        exigir_arquivo "$TAREFAS_DST/$base"
+        TAREFAS_COUNT=$((TAREFAS_COUNT + 1))
+    done
+    if [[ "$TAREFAS_COUNT" -eq 0 ]]; then
+        echo "Erro: nenhum arquivo .py encontrado em $SCRIPT_DIR/tarefas-lib." >&2
+        exit 1
+    fi
+    registrar_manifesto ".local/share/win11-tarefas"
+else
+    echo "Erro: pasta $SCRIPT_DIR/tarefas-lib nao encontrada." >&2
+    exit 1
+fi
+
 # Arquivos .desktop locais (substitui @HOME@ e ignora atalhos fora do pacote)
 MANIFEST_DESKTOPS="$SETTINGS_DST/copied-desktops.txt"
 : > "$MANIFEST_DESKTOPS"

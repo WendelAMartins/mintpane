@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """
 Menu de Energia e Sessão no padrão visual Windows 11 (GTK 3 / Win11-Light)
-Oferece Desligar, Reiniciar, Suspender, Bloquear tela, Sair da sessão e Cancelar.
+Oferece Gerenciador de Tarefas, Desligar, Reiniciar, Suspender, Bloquear tela, Sair da sessão e Cancelar.
 """
+import os
 import shutil
 import subprocess
 import sys
@@ -32,7 +33,7 @@ button.power-action {
     background-image: none;
     border: 1px solid #e5e5e5;
     border-radius: 4px;
-    padding: 10px 14px;
+    padding: 8px 14px;
     box-shadow: none;
 }
 button.power-action:hover {
@@ -117,9 +118,9 @@ class Win11PowerMenu(Gtk.Window):
         hdr_icon = Gtk.Image.new_from_icon_name("system-shutdown", Gtk.IconSize.DND)
         hdr_icon.set_pixel_size(28)
         hdr_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
-        title = Gtk.Label(label="Opções de Energia", xalign=0)
+        title = Gtk.Label(label="Opções do computador", xalign=0)
         title.get_style_context().add_class("power-header")
-        sub = Gtk.Label(label="Escolha o que deseja fazer com este computador", xalign=0)
+        sub = Gtk.Label(label="Escolha o que deseja fazer", xalign=0)
         sub.get_style_context().add_class("power-sub")
         hdr_text.pack_start(title, False, False, 0)
         hdr_text.pack_start(sub, False, False, 0)
@@ -129,7 +130,11 @@ class Win11PowerMenu(Gtk.Window):
 
         root.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 2)
 
-        actions = [
+        actions = []
+        tarefas = os.path.expanduser("~/.local/bin/win11-tarefas")
+        if os.path.exists(tarefas):
+            actions.append(("Gerenciador de Tarefas", "Mostra e encerra programas abertos (Ctrl+Shift+Esc)", "org.xfce.taskmanager", [tarefas], False, None))
+        actions += [
             ("Desligar", "Fecha todos os programas e desliga o PC", "system-shutdown", ["xfce4-session-logout", "--halt"] if shutil.which("xfce4-session-logout") else ["systemctl", "poweroff"], True, "Desligar o computador? Todos os programas abertos serão fechados."),
             ("Reiniciar", "Reinicia o computador agora", "system-reboot", ["xfce4-session-logout", "--reboot"] if shutil.which("xfce4-session-logout") else ["systemctl", "reboot"], False, "Reiniciar o computador? Todos os programas abertos serão fechados."),
             ("Suspender", "Mantém a sessão aberta em baixo consumo", "system-suspend-symbolic", ["systemctl", "suspend"], False, None),

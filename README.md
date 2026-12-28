@@ -24,6 +24,7 @@ O MintPane transforma o **Linux Mint XFCE** em um sistema familiar e leve, feito
 - **Configurações de verdade:** 10 categorias e 37 telas em português, do Wi-Fi à impressora.
 - **Abre `.exe` e `.msi` com dois cliques**, com aviso de segurança antes.
 - **Atalhos que você já sabe de cor:** Win, Win+E, Win+V, Win+., Win+Shift+S, Ctrl+Shift+Esc.
+- **Gerenciador de Tarefas próprio:** processos, gráficos de desempenho e programas de inicialização.
 - **Leve:** memória compactada, navegador econômico e poucos processos próprios rodando em segundo plano.
 - **Volta atrás:** faz cópia de segurança antes de mudar e tem um comando para restaurar.
 
@@ -75,6 +76,18 @@ Um aplicativo no estilo do Windows, com pesquisa, para não precisar procurar op
 | **Atualização** | Atualizações do sistema e drivers |
 | **Sobre** | Dados reais do computador |
 
+### Gerenciador de Tarefas
+
+| Processos | Desempenho |
+|:---:|:---:|
+| ![Processos](docs/img/tarefas.webp) | ![Desempenho](docs/img/desempenho.webp) |
+
+- **Processos:** aplicativos e segundo plano separados, com CPU, memória e disco de cada um. Os vários processos de um programa aparecem somados.
+- **Desempenho:** gráficos de CPU, memória, disco e rede.
+- **Aplicativos de inicialização:** escolha o que abre junto com o computador.
+- **Detalhes:** PID, usuário e linha de comando, com as senhas escondidas.
+- **Finalizar tarefa** pede primeiro para o programa fechar, para você poder salvar, e não deixa encerrar o que é essencial ao sistema.
+
 ### Barra de tarefas e janelas
 
 - Botão Iniciar, busca, Explorador, navegadores e Configurações sempre à mão.
@@ -121,7 +134,7 @@ Um aplicativo no estilo do Windows, com pesquisa, para não precisar procurar op
 | **Alt+Print** | Capturar a janela |
 | **Win+Print** ou **Shift+Print** | Capturar a tela inteira |
 | **Ctrl+Shift+Esc** | Gerenciador de Tarefas |
-| **Ctrl+Alt+Delete** | Opções de energia |
+| **Ctrl+Alt+Delete** | Gerenciador de Tarefas e opções de energia |
 
 *Programas do Windows, melhorias do dia a dia, otimizações e telas de inicialização são partes opcionais: você escolhe o que instalar.*
 
@@ -337,6 +350,7 @@ sudo bash /var/backups/win11-visual/desfazer-sistema.sh
 ├── bin/                   # Executáveis leves (win11-*)
 ├── start-lib/             # Código do Menu Iniciar
 ├── settings-lib/          # Código do app Configurações
+├── tarefas-lib/           # Código do Gerenciador de Tarefas
 ├── explorer-lib/          # Código do Explorador de Arquivos e "Este Computador"
 ├── applications/          # Atalhos .desktop locais
 ├── tema/Win11-Light/      # Tema GTK/XFWM (GPL-3.0, ver TERCEIROS.md)

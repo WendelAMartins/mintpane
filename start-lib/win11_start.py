@@ -1647,7 +1647,9 @@ def _create_start_menu_window(key_checker: _X11KeyChecker | None = None):
                     score = 3
                 else:
                     continue
-                scored.append((score, 0, e["norm_name"], "app", e))
+                # Entre nomes parecidos ("Gerenciador de ..."), o fixado vem primeiro
+                fixado = 0 if _desktop_id(e["id"]) in self._pinned_set else 1
+                scored.append((score, 0, fixado, e["norm_name"], "app", e))
 
             for s in self._settings_search_items:
                 if s["norm_title"].startswith(norm_q):
@@ -1658,7 +1660,7 @@ def _create_start_menu_window(key_checker: _X11KeyChecker | None = None):
                     score = 2
                 else:
                     continue
-                scored.append((score, 1, s["norm_title"], "setting", s))
+                scored.append((score, 1, 0, s["norm_title"], "setting", s))
 
             for d in self._recent_search_items:
                 if d["norm_name"].startswith(norm_q):
@@ -1667,13 +1669,13 @@ def _create_start_menu_window(key_checker: _X11KeyChecker | None = None):
                     score = 1
                 else:
                     continue
-                scored.append((score, 2, d["norm_name"], "doc", d))
+                scored.append((score, 2, 0, d["norm_name"], "doc", d))
 
-            scored.sort(key=lambda item: (item[0], item[1], item[2]))
+            scored.sort(key=lambda item: item[:4])
 
             # os.path.exists apenas nos itens que realmente vao aparecer (max 12)
             shown_items = []
-            for _score, _kord, _key, kind, e in scored:
+            for _score, _kord, _fix, _key, kind, e in scored:
                 if len(shown_items) >= MAX_SEARCH_RESULTS:
                     break
                 if kind == "doc" and not os.path.exists(e["path"]):

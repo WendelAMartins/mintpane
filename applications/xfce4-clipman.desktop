@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Clipboard history
+Name[pt_BR]=Histórico da área de transferência
+Comment=Shows recently copied texts (Win+V)
+Comment[pt_BR]=Mostra os últimos textos copiados (Win+V)
+Keywords=copy;paste;clipboard;
+Keywords[pt_BR]=copiar;colar;clipboard;área de transferência;
+Exec=xfce4-popup-clipman
+TryExec=xfce4-popup-clipman
+Icon=xfce4-clipman-plugin
+Terminal=false
+OnlyShowIn=XFCE;
+Categories=Utility;

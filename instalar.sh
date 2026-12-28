@@ -306,6 +306,7 @@ fazer_backup_original() {
     # Pastas win11-* e binarios win11-*
     salvar_item_backup ".local/share/win11-settings"
     salvar_item_backup ".local/share/win11-start"
+    salvar_item_backup ".local/share/win11-tarefas"
     salvar_item_backup ".local/share/win11-explorer"
     salvar_item_backup ".local/share/win11-sistema"
     if [[ -d "$HOME/.local/bin" ]]; then

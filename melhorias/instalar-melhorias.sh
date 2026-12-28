@@ -102,7 +102,8 @@ if acao == "instalar" and ctrl_esc is not None:
 
 atalhos = [
     ("xfce4-keyboard-shortcuts", "/commands/custom/<Super>period", "string", os.path.join(bin_dir, "win11-emoji")),
-    ("xfce4-keyboard-shortcuts", "/commands/custom/<Primary><Shift>Escape", "string", "xfce4-taskmanager"),
+    ("xfce4-keyboard-shortcuts", "/commands/custom/<Primary><Shift>Escape", "string",
+     os.path.join(bin_dir, "win11-tarefas") if os.path.exists(os.path.join(bin_dir, "win11-tarefas")) else "xfce4-taskmanager"),
 ]
 if shutil.which("xfce4-popup-clipman"):
     atalhos.append(("xfce4-keyboard-shortcuts", "/commands/custom/<Super>v", "string", "xfce4-popup-clipman"))

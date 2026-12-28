@@ -35,4 +35,4 @@ Cópias modificadas (nome, ícone e comando) dos atalhos `.desktop` dos projetos
 | `com.github.maoschanz.drawing.desktop` | [Drawing](https://github.com/maoschanz/drawing) | GPL-3.0 ou posterior |
 | `io.github.celluloid_player.Celluloid.desktop` | [Celluloid](https://github.com/celluloid-player/celluloid) | GPL-3.0 ou posterior |
 
-Os arquivos `win11-*.desktop` são deste projeto (MIT). O papel de parede `sistema/wallpaper.jpg` foi desenhado por código para este projeto (MIT).
+Os arquivos `win11-*.desktop` e `xfce4-clipman.desktop` são deste projeto (MIT). O papel de parede `sistema/wallpaper.jpg` foi desenhado por código para este projeto (MIT).

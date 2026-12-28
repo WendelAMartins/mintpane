@@ -26,6 +26,7 @@ MintPane turns **Linux Mint XFCE** into a familiar, lightweight system made for 
 - **A real Settings app:** 10 categories and 37 pages, from Wi-Fi to printers.
 - **Opens `.exe` and `.msi` with a double-click**, with a security prompt first.
 - **Shortcuts you already know by heart:** Win, Win+E, Win+V, Win+., Win+Shift+S, Ctrl+Shift+Esc.
+- **Its own Task Manager:** processes, performance graphs and startup apps.
 - **Light:** compressed memory, a thriftier browser and few background processes of its own.
 - **Reversible:** backs up before changing anything and has one command to restore.
 
@@ -77,6 +78,18 @@ A Windows-style app with search, so you do not have to hunt for options scattere
 | **Update** | System updates and drivers |
 | **About** | Your computer's actual specs |
 
+### Task Manager
+
+| Processes | Performance |
+|:---:|:---:|
+| ![Processes](docs/img/tarefas.webp) | ![Performance](docs/img/desempenho.webp) |
+
+- **Processes:** apps and background processes kept apart, with CPU, memory and disk for each. The many processes of one program are added up.
+- **Performance:** graphs for CPU, memory, disk and network.
+- **Startup apps:** choose what opens with the computer.
+- **Details:** PID, user and command line, with passwords hidden.
+- **End task** asks the program to close first, so you can save, and never lets you end what the system needs.
+
 ### Taskbar and windows
 
 - Start button, search, Explorer, browsers and Settings always at hand.
@@ -123,7 +136,7 @@ A Windows-style app with search, so you do not have to hunt for options scattere
 | **Alt+Print** | Capture the window |
 | **Win+Print** or **Shift+Print** | Capture the whole screen |
 | **Ctrl+Shift+Esc** | Task Manager |
-| **Ctrl+Alt+Delete** | Power options |
+| **Ctrl+Alt+Delete** | Task Manager and power options |
 
 *Windows programs, everyday extras, optimizations and boot screens are optional parts: you choose what to install.*
 
@@ -339,6 +352,7 @@ sudo bash /var/backups/win11-visual/desfazer-sistema.sh
 ├── bin/                   # Lightweight executables (win11-*)
 ├── start-lib/             # Start menu code
 ├── settings-lib/          # Settings app code
+├── tarefas-lib/           # Task Manager code
 ├── explorer-lib/          # File Explorer and "This PC" code
 ├── applications/          # Local .desktop launchers
 ├── tema/Win11-Light/      # GTK/XFWM theme (GPL-3.0, see TERCEIROS.md)
