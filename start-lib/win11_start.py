@@ -270,7 +270,7 @@ PIN_ROWS = 3
 MAX_PINNED = PIN_COLS * PIN_ROWS
 MAX_RECENT = 6
 MAX_SEARCH_RESULTS = 12
-ICON_CACHE_MAX = 300
+ICON_CACHE_MAX = 96
 SEARCH_DEBOUNCE_MS = 40
 FOCUS_CLOSE_DEBOUNCE_S = 0.350
 REFRESH_DELAY_MS = 1500
@@ -288,6 +288,17 @@ _ICON_CACHE: OrderedDict[tuple[str, int], object] = OrderedDict()
 
 def _clear_icon_cache() -> None:
     _ICON_CACHE.clear()
+
+
+def _devolver_memoria() -> bool:
+    """Libera paginas ociosas do processo residente apos esconder o menu."""
+    import gc
+    gc.collect()
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
+    return False
 
 
 def _snapshot_watched_mtimes() -> dict[str, int]:
@@ -2106,6 +2117,7 @@ def _create_start_menu_window(key_checker: _X11KeyChecker | None = None):
             self.hide()
             self._closing = False
             self._schedule_refresh()
+            GLib.timeout_add_seconds(2, _devolver_memoria)
 
         def _on_first_draw(self, *_args) -> bool:
             if self._first_draw_done:

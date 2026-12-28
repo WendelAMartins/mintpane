@@ -140,14 +140,8 @@ done
 printf '[D-BUS Service]\nName=org.xfce.Thunar\nExec=/usr/bin/Thunar --gapplication-service\n' > "$HOME/.local/share/dbus-1/services/org.xfce.Thunar.service"
 registrar_manifesto ".local/share/dbus-1/services/org.xfce.Thunar.service"
 
-# No login, o nosso servico entra no lugar do "Thunar --daemon"
-for i in 0 1 2 3 4 5 6 7; do
-    p="/sessions/Failsafe/Client${i}_Command"
-    if xfconf-query -c xfce4-session -p "$p" 2>/dev/null | grep -x 'Thunar' >/dev/null; then
-        xfconf-query -c xfce4-session -p "$p" -n -a -t string -s "$EX" -t string -s "--servico"
-    fi
-done
-
+# O servico D-Bus ativa o win11-explorer sob demanda quando uma pasta, Lixeira
+# ou "mostrar na pasta" for aberto — assim nao consome RAM desde o login.
 gdbus call --session --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
     --method org.freedesktop.DBus.ReloadConfig >/dev/null 2>&1 || true
 
@@ -178,11 +172,9 @@ if ! wmctrl -lx 2>/dev/null | grep -i 'thunar\.thunar' >/dev/null; then
     thunar -q >/dev/null 2>&1 || true
 fi
 
-# Reinicia o servico com a versao nova (so se nao houver janela do Explorador aberta)
+# Encerra instancia residente antiga (so se nao houver janela aberta); o D-Bus sobe sob demanda
 if ! wmctrl -lx 2>/dev/null | grep -i 'win11-explorer' >/dev/null; then
-    pkill -u "$USER" -f "$EX( |\$)" 2>/dev/null || true
-    sleep 1
-    setsid "$EX" --servico >/dev/null 2>&1 &
+    pkill -u "$(id -u)" -f "$EX( |\$)" 2>/dev/null || true
 fi
 
 exit 0

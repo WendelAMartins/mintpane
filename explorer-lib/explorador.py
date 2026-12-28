@@ -817,18 +817,50 @@ def area_transferencia() -> _AreaTransferencia:
     return _area
 
 
+_idle_sair_id = 0
+_IDLE_SAIR_SEGUNDOS = 45
+
+
+def _tem_janela_visivel(fechando: Gtk.Window | None = None) -> bool:
+    for w in Gtk.Window.list_toplevels():
+        if w is not fechando and isinstance(w, (JanelaExplorador, JanelaPropriedades)) and w.get_visible():
+            return True
+    return False
+
+
+def _encerrar_se_ocioso():
+    global _idle_sair_id, _residente
+    _idle_sair_id = 0
+    if not _residente:
+        return False
+    if _tem_janela_visivel():
+        return False
+    if _servico is not None and _servico.pendentes:
+        return False
+    if _area is not None and _area.ativa:
+        return False
+    _residente = False  # sem janelas nem pendencias; o D-Bus reabre sob demanda
+    talvez_sair()
+    _residente = True
+    return False
+
+
 def _devolver_memoria():
     """Processo residente: devolve ao sistema o que a janela fechada usava."""
+    global _idle_sair_id
     gc.collect()
     try:
         ctypes.CDLL("libc.so.6").malloc_trim(0)
     except (OSError, AttributeError):
         pass
     global _residente
-    if _residente and _servico is not None and not _servico.pendentes and not (_area and _area.ativa) and _memoria_propria_mb() > 70:
-        _residente = False  # sem janelas, encerra; o D-Bus abre de novo quando precisar
-        talvez_sair()
-        _residente = True
+    if _residente and _servico is not None and not _servico.pendentes and not (_area and _area.ativa):
+        if _memoria_propria_mb() > 70:
+            _residente = False  # sem janelas, encerra; o D-Bus abre de novo quando precisar
+            talvez_sair()
+            _residente = True
+        elif not _idle_sair_id and not _tem_janela_visivel():
+            _idle_sair_id = GLib.timeout_add_seconds(_IDLE_SAIR_SEGUNDOS, _encerrar_se_ocioso)
     return False
 
 
