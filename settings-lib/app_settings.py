@@ -308,7 +308,15 @@ class Win11SettingsApp(Gtk.Window):
         self.get_style_context().add_class("win11-settings")
 
         provider = Gtk.CssProvider()
-        provider.load_from_data(CSS)
+        import tema_ui
+        dark_css = b"""
+window.win11-settings,
+window.win11-settings > box { background-color: #202020; color: #f3f3f3; }
+window.win11-settings list,
+window.win11-settings row { background-color: transparent; color: #f3f3f3; }
+window.win11-settings entry { background-color: #2d2d2d; color: #ffffff; border-color: #454545; }
+"""
+        provider.load_from_data(tema_ui.montar_css(CSS, dark_css))
         screen = Gdk.Screen.get_default()
         if screen is not None:
             Gtk.StyleContext.add_provider_for_screen(
