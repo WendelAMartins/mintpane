@@ -1,6 +1,6 @@
 [English](README.en.md) | **Português (Brasil)**
 
-# Mint com jeito de Windows
+# MintPane
 
 Deixa o **Linux Mint 22 com XFCE** com a aparência e o uso parecidos com o Windows, sem deixar computadores simples lentos.
 
@@ -11,7 +11,7 @@ Deixa o **Linux Mint 22 com XFCE** com a aparência e o uso parecidos com o Wind
 ![Licença MIT](https://img.shields.io/badge/licença-MIT-blue?style=flat-square)
 ![PRs bem-vindos](https://img.shields.io/badge/PRs-bem--vindos-brightgreen?style=flat-square)
 
-![Área de trabalho do Mint com jeito de Windows](docs/img/area-de-trabalho.png)
+![Área de trabalho com o MintPane](docs/img/area-de-trabalho.png)
 
 > **Estado:** experimental. Testado no dia a dia em um único notebook (Celeron N3350, 3,6 GB de RAM utilizável). Experimente primeiro em uma máquina virtual ou em um usuário de teste.
 
@@ -125,8 +125,8 @@ O próprio `./instalar.sh --teste` confere esses itens e mostra o comando `sudo 
 git clone --depth 1 https://github.com/yeyushengfan258/Win11-icon-theme.git
 (cd Win11-icon-theme && ./install.sh)
 
-git clone https://github.com/WendelAMartins/mint-jeito-windows.git
-cd mint-jeito-windows
+git clone https://github.com/WendelAMartins/mintpane.git
+cd mintpane
 
 # 1. Simula a instalação e confere requisitos (não altera nada)
 ./instalar.sh --teste

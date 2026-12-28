@@ -1,6 +1,6 @@
 **English** | [Português (Brasil)](README.md)
 
-# Mint with a Windows feel
+# MintPane
 
 Gives **Linux Mint 22 with XFCE** a look and workflow familiar to Windows users, without slowing down modest hardware.
 
@@ -11,7 +11,7 @@ Gives **Linux Mint 22 with XFCE** a look and workflow familiar to Windows users,
 ![License MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)
 ![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen?style=flat-square)
 
-![Mint with a Windows feel desktop](docs/img/area-de-trabalho.png)
+![Desktop with MintPane](docs/img/area-de-trabalho.png)
 
 > **Status:** experimental. Used daily on a single laptop (Celeron N3350, 3.6 GB usable RAM). Try it first in a virtual machine or a test user account.
 
@@ -125,8 +125,8 @@ The program launcher (`win11-abrir-programa`) does not stay resident in memory o
 git clone --depth 1 https://github.com/yeyushengfan258/Win11-icon-theme.git
 (cd Win11-icon-theme && ./install.sh)
 
-git clone https://github.com/WendelAMartins/mint-jeito-windows.git
-cd mint-jeito-windows
+git clone https://github.com/WendelAMartins/mintpane.git
+cd mintpane
 
 # 1. Dry-run and check requirements (makes no changes)
 ./instalar.sh --teste

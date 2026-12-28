@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Instalador publico do pacote "Mint com jeito de Windows" (Linux Mint 22 XFCE).
+# Instalador publico do pacote "MintPane" (Linux Mint 22 XFCE).
 # Roda SOMENTE dentro de ~ (sem sudo) e e idempotente.
 #
 # Uso: ./instalar.sh [--sim] [--teste] [--com-laser] [--com-winapps] [--sem-menu]
