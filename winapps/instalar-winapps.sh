@@ -5,6 +5,11 @@
 
 set -euo pipefail
 
+if [[ "${EUID}" -eq 0 ]]; then
+    echo "Erro: nao execute instalar-winapps.sh com sudo ou como root." >&2
+    exit 1
+fi
+
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BASE_DIR="${HOME}/.local/share/win11-programas"
 APP_DIR="${BASE_DIR}/app"
@@ -18,6 +23,7 @@ mkdir -p "$APP_DIR" "$BIN_DIR" "$APPS_DIR"
 # Copiar arquivos de winapps/
 for f in \
     win11-abrir-programa \
+    preparar-programas.sh \
     preparar-prefixo.sh \
     finalizar.sh \
     gerar_fontes_simbolos.py \
@@ -31,7 +37,7 @@ do
     fi
 done
 
-chmod +x "$APP_DIR/win11-abrir-programa" "$APP_DIR/preparar-prefixo.sh" "$APP_DIR/finalizar.sh" "$APP_DIR/remover-winapps.sh"
+chmod +x "$APP_DIR/win11-abrir-programa" "$APP_DIR/preparar-programas.sh" "$APP_DIR/preparar-prefixo.sh" "$APP_DIR/finalizar.sh" "$APP_DIR/remover-winapps.sh"
 ln -sf "$APP_DIR/win11-abrir-programa" "$BIN_DIR/win11-abrir-programa"
 
 # Criar .desktop para abrir programas

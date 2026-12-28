@@ -589,7 +589,7 @@ def _run_wine(path, ftype):
             "Suporte a programas do Windows não instalado",
             "O Wine não foi encontrado neste computador.\n\n"
             "Para instalar, rode no terminal:\n"
-            "sudo bash ~/.local/share/win11-sistema/preparar-programas.sh",
+            "sudo bash ~/.local/share/win11-programas/app/preparar-programas.sh",
         )
         return 127
 

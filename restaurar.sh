@@ -180,8 +180,8 @@ while IFS= read -r linha || [[ -n "$linha" ]]; do
         EXTRA_ABSENT:*)
             resto="${linha#EXTRA_ABSENT:}"
             abs="${resto#*:}"
-            # So remove se for o atalho conhecido dentro de $HOME
-            if [[ -n "$abs" && "$abs" == "$HOME/"* && -f "$abs" ]]; then
+            # So remove se for o atalho conhecido dentro de $HOME (sem '..' e nao link)
+            if [[ -n "$abs" && "$abs" == "$HOME/"* && "$abs" != *"/../"* && "$abs" != *"/.." && -f "$abs" && ! -L "$abs" ]]; then
                 rm -f "$abs"
             fi
             ;;
@@ -359,7 +359,7 @@ echo "[3/4] Atualizando servicos e cache de aplicativos..."
 
 # Encerra servico win11-explorer se estiver ativo
 if command -v pkill >/dev/null 2>&1; then
-    pkill -u "$USER" -f "$HOME/.local/bin/win11-explorer" 2>/dev/null || true
+    pkill -u "$(id -u)" -f "$HOME/.local/bin/win11-explorer" 2>/dev/null || true
 fi
 
 if command -v gdbus >/dev/null 2>&1; then

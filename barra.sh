@@ -60,11 +60,14 @@ def plugin_available(name):
 
 
 def xf_run(args, check=False):
+    env = os.environ.copy()
+    env["LC_ALL"] = "C"
     return subprocess.run(
         ["xfconf-query", *args],
         capture_output=True,
         text=True,
         check=check,
+        env=env,
     )
 
 
@@ -348,7 +351,7 @@ Name=Pesquisar
 Name[pt_BR]=Pesquisar
 Comment=Pesquisar aplicativos e arquivos
 Comment[pt_BR]=Pesquisar aplicativos e arquivos
-Exec={home}/.local/bin/win11-start
+Exec="{home}/.local/bin/win11-start"
 Icon=system-search-symbolic
 Terminal=false
 StartupNotify=false
@@ -366,7 +369,7 @@ Name=Explorador de Arquivos
 Name[pt_BR]=Explorador de Arquivos
 Comment=Abrir discos, pastas e dispositivos conectados
 Comment[pt_BR]=Abrir discos, pastas e dispositivos conectados
-Exec={home}/.local/bin/win11-este-computador
+Exec="{home}/.local/bin/win11-este-computador"
 Icon=system-file-manager
 Terminal=false
 StartupNotify=true
@@ -392,7 +395,7 @@ Name=Configurações
 Name[pt_BR]=Configurações
 Comment=Configurações do sistema
 Comment[pt_BR]=Configurações do sistema
-Exec={home}/.local/bin/win11-settings
+Exec="{home}/.local/bin/win11-settings"
 Icon=preferences-system
 Terminal=false
 StartupNotify=true

@@ -226,12 +226,6 @@ if [[ -d "$SCRIPT_DIR/applications" ]]; then
     for f in "$SCRIPT_DIR/applications/"*.desktop; do
         [[ -f "$f" ]] || continue
         base="$(basename "$f")"
-        case "$base" in
-            com.anthropic.Claude.desktop|webapp-OnlineChat4519.desktop)
-                echo "  Ignorando $base (fora do pacote)."
-                continue
-                ;;
-        esac
         copiar_com_home "$f" "$HOME/.local/share/applications/$base"
         exigir_arquivo "$HOME/.local/share/applications/$base"
         printf '%s\n' "$base" >> "$MANIFEST_DESKTOPS"
@@ -321,8 +315,10 @@ xfset xfce4-desktop /desktop-menu/show bool true
 # Atalhos de teclado (nao mexer em <Super>v)
 START_CMD="$HOME/.local/bin/win11-start"
 POWER_CMD="$HOME/.local/bin/win11-power-menu"
+TAREFAS_CMD="$HOME/.local/bin/win11-tarefas"
 
 xfset xfce4-keyboard-shortcuts "/commands/custom/<Primary><Alt>Delete" string "$POWER_CMD"
+xfset xfce4-keyboard-shortcuts "/commands/custom/<Primary><Shift>Escape" string "$TAREFAS_CMD"
 
 if [[ "$SEM_MENU" -eq 0 ]]; then
     echo "[4/5] Configurando atalhos do menu win11-start..."

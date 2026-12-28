@@ -322,11 +322,6 @@ fazer_backup_original() {
             [[ -f "$f" ]] || continue
             local base
             base="$(basename "$f")"
-            case "$base" in
-                com.anthropic.Claude.desktop|webapp-OnlineChat4519.desktop)
-                    continue
-                    ;;
-            esac
             salvar_item_backup ".local/share/applications/$base"
         done
     fi

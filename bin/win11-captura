@@ -2,10 +2,14 @@
 """Captura de tela como no Windows: salva em Imagens/Capturas de tela E deixa pronta para Ctrl+V.
 Uso: win11-captura [regiao|janela|tela]. O processo so vive enquanto a imagem estiver na area
 de transferencia (no X11 quem copiou precisa continuar aberto) e sai quando algo novo e copiado."""
-import datetime, os, subprocess, sys
+import datetime, os, shutil, subprocess, sys
 import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk, Gdk, GdkPixbuf, GLib
+
+if not shutil.which("xfce4-screenshooter"):
+    sys.stderr.write("Erro: xfce4-screenshooter não encontrado.\n")
+    sys.exit(1)
 
 modo = {"regiao": "-r", "janela": "-w", "tela": "-f"}.get((sys.argv[1:] or ["regiao"])[0], "-r")
 base = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES) or os.path.expanduser("~")

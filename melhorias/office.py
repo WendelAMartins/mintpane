@@ -104,14 +104,17 @@ ITENS_DESEJADOS = [
 
 
 def _libreoffice_aberto():
-    """Verifica se soffice.bin está em execução (sem shell)."""
+    """Verifica se soffice.bin do usuário atual está em execução (sem shell)."""
+    meu_uid = os.getuid()
     try:
         for pid in os.listdir("/proc"):
             if not pid.isdigit():
                 continue
-            comm_path = os.path.join("/proc", pid, "comm")
+            proc_dir = os.path.join("/proc", pid)
             try:
-                with open(comm_path, "r", encoding="utf-8", errors="ignore") as f:
+                if os.stat(proc_dir).st_uid != meu_uid:
+                    continue
+                with open(os.path.join(proc_dir, "comm"), "r", encoding="utf-8", errors="ignore") as f:
                     if f.read().strip() == "soffice.bin":
                         return True
             except OSError:
@@ -121,7 +124,7 @@ def _libreoffice_aberto():
         pass
     try:
         r = subprocess.run(
-            ["pgrep", "-x", "soffice.bin"],
+            ["pgrep", "-u", str(meu_uid), "-x", "soffice.bin"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,
