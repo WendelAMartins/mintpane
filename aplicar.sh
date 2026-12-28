@@ -307,6 +307,23 @@ if [[ "$SEM_MENU" -eq 0 ]]; then
     xfset xfce4-keyboard-shortcuts "/commands/custom/Super_L" string "$START_CMD"
     xfset xfce4-keyboard-shortcuts "/commands/custom/<Super>s" string "$START_CMD"
 
+    # Menu pronto e escondido desde o login (abre em ~0,2 s em vez de ~1 s)
+    mkdir -p "$HOME/.config/autostart"
+    cat > "$HOME/.config/autostart/win11-start.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Menu Iniciar
+Comment=Deixa o menu Iniciar pronto para abrir na hora
+Exec="$START_CMD" --residente
+OnlyShowIn=XFCE;
+Terminal=false
+X-XFCE-Autostart-Override=true
+EOF
+    registrar_manifesto ".config/autostart/win11-start.desktop"
+    if [[ -n "${DISPLAY:-}" ]]; then
+        setsid "$START_CMD" --residente >/dev/null 2>&1 < /dev/null &
+    fi
+
     echo "[5/5] Montando a barra propria e reabrindo o painel XFCE..."
     if [[ -f "$SCRIPT_DIR/barra.sh" ]]; then
         bash "$SCRIPT_DIR/barra.sh"   # fecha, monta painel proprio e reabre o painel

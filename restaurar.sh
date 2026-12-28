@@ -116,6 +116,16 @@ if command -v xfce4-panel >/dev/null 2>&1; then
     done
 fi
 
+# Encerra o menu Iniciar residente (so se o processo for mesmo ele)
+START_PID_FILE="${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/win11-start.residente}"
+START_PID_FILE="${START_PID_FILE:-/tmp/win11-start-$(id -u).residente}"
+if [[ -r "$START_PID_FILE" ]]; then
+    START_PID="$(tr -cd '0-9' < "$START_PID_FILE")"
+    if [[ -n "$START_PID" ]] && tr '\0' ' ' < "/proc/$START_PID/cmdline" 2>/dev/null | grep -c 'win11_start.*--residente' >/dev/null; then
+        kill "$START_PID" 2>/dev/null || true
+    fi
+fi
+
 echo "[1/4] Restaurando arquivos e removendo o que foi criado pelo instalador..."
 
 # 1a. Restaura tudo que existia e remove o que estava ausente antes da instalacao

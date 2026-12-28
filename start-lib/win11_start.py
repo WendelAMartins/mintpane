@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Menu Iniciar estilo Windows 11 para XFCE (leve, sem processo residente)."""
+"""Menu Iniciar estilo Windows 11 para XFCE (processo residente leve)."""
 
 import time
 
 _START_TIME = time.monotonic()
 
+from collections import OrderedDict
+import ctypes
 import fcntl
 import os
 import signal
@@ -12,6 +14,15 @@ import sys
 
 
 BENCH_MODE = "--bench" in sys.argv[1:]
+BENCH_RESIDENT_MODE = "--bench-residente" in sys.argv[1:]
+RESIDENT_MODE = "--residente" in sys.argv[1:]
+OPEN_ON_START = "--abrir" in sys.argv[1:]
+
+_BOOT_SCRIPT = (
+    "import sys; sys.path.insert(0, sys.argv[1]); "
+    "import win11_start; raise SystemExit(win11_start.main(sys.argv[2:]))"
+)
+
 _lock_acquired = False
 _lock_file = None
 _in_gtk_main = False
@@ -33,82 +44,32 @@ def _runtime_file(name: str) -> str:
 
 
 def _pid_file_path() -> str:
-    return _runtime_file("pid")
+    return _runtime_file("residente")
 
 
-def _focus_close_file_path() -> str:
-    return _runtime_file("focus-close")
-
-
-def _cmdline_argv(pid: int) -> list[str]:
+def _cmdline_str(pid: int) -> str:
     try:
         with open(f"/proc/{pid}/cmdline", "rb") as fh:
             raw = fh.read()
     except OSError:
-        return []
-    parts = raw.split(b"\x00")
-    if parts and parts[-1] == b"":
-        parts.pop()
-    return [p.decode("utf-8", errors="ignore") for p in parts]
-
-
-def _extract_script_arg(argv: list[str]) -> str:
-    if not argv:
         return ""
-    first_base = os.path.basename(argv[0])
-    if first_base.startswith("python"):
-        for arg in argv[1:]:
-            if arg in ("-c", "-m"):
-                return ""
-            if arg.startswith("-"):
-                continue
-            return arg
-        return ""
-    return argv[0]
+    return raw.replace(b"\x00", b" ").decode("utf-8", errors="ignore")
 
 
-def _is_win11_start_pid(pid: int) -> bool:
+def _is_resident_pid(pid: int) -> bool:
     if pid <= 0 or pid == os.getpid():
         return False
-    other_argv = _cmdline_argv(pid)
-    my_argv = _cmdline_argv(os.getpid())
-    other_script = _extract_script_arg(other_argv)
-    my_script = _extract_script_arg(my_argv)
-    if not other_script or not my_script:
+    cmd = _cmdline_str(pid)
+    if not cmd:
         return False
-    return os.path.realpath(other_script) == os.path.realpath(my_script)
+    has_name = ("win11_start" in cmd) or ("win11-start" in cmd)
+    return has_name and ("--residente" in cmd)
 
 
-def _record_focus_close() -> None:
-    if BENCH_MODE:
-        return
-    path = _focus_close_file_path()
-    try:
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(f"{time.monotonic():.6f}")
-    except OSError:
-        pass
-
-
-def _closed_recently_by_focus_loss(window_s: float = 0.350) -> bool:
-    path = _focus_close_file_path()
-    try:
-        with open(path, "r", encoding="utf-8") as fh:
-            closed_at = float(fh.read().strip())
-    except (OSError, ValueError):
-        return False
-    try:
-        os.unlink(path)
-    except OSError:
-        pass
-    elapsed = time.monotonic() - closed_at
-    return 0.0 <= elapsed <= window_s
-
-
-def _acquire_or_toggle_lock() -> bool:
+def _acquire_lock(send_usr1_if_running: bool = False) -> bool:
     """Retorna True se esta instancia deve continuar; False se deve encerrar."""
     global _lock_acquired, _lock_file
-    if BENCH_MODE:
+    if BENCH_MODE or BENCH_RESIDENT_MODE:
         return True
     path = _pid_file_path()
     try:
@@ -128,43 +89,47 @@ def _acquire_or_toggle_lock() -> bool:
             fh.close()
         except OSError:
             pass
-        if old_pid and _is_win11_start_pid(old_pid):
+        if send_usr1_if_running and old_pid and _is_resident_pid(old_pid):
             try:
-                os.kill(old_pid, signal.SIGTERM)
+                os.kill(old_pid, signal.SIGUSR1)
             except OSError:
                 pass
         return False
 
-    if _closed_recently_by_focus_loss(0.350):
-        try:
-            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
-        except OSError:
-            pass
-        try:
-            fh.close()
-        except OSError:
-            pass
-        return False
-
-    try:
-        fh.seek(0)
-        fh.truncate()
-        fh.write(str(os.getpid()))
-        fh.flush()
-    except OSError:
-        pass
     _lock_file = fh
     _lock_acquired = True
     return True
 
 
-def _release_lock() -> None:
+def _write_pid_file() -> None:
+    if BENCH_MODE or BENCH_RESIDENT_MODE or not _lock_acquired or _lock_file is None:
+        return
+    try:
+        _lock_file.seek(0)
+        _lock_file.truncate()
+        _lock_file.write(str(os.getpid()))
+        _lock_file.flush()
+    except OSError:
+        pass
+
+
+def _release_lock(remove_file: bool = True) -> None:
     global _lock_acquired, _lock_file
-    if BENCH_MODE or not _lock_acquired:
+    if BENCH_MODE or BENCH_RESIDENT_MODE or not _lock_acquired:
         return
     fh = _lock_file
     _lock_file = None
     _lock_acquired = False
+    if remove_file:
+        try:
+            path = _pid_file_path()
+            if fh is not None:
+                fh.seek(0)
+                pid_txt = fh.read().strip()
+                if pid_txt == str(os.getpid()):
+                    os.unlink(path)
+        except OSError:
+            pass
     if fh is not None:
         try:
             fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
@@ -176,16 +141,16 @@ def _release_lock() -> None:
             pass
 
 
-def _on_sigterm(*_args) -> None:
+def _on_early_sigterm(*_args) -> None:
     global _terminate_requested
     _terminate_requested = True
     if not _in_gtk_main:
-        _release_lock()
+        _release_lock(remove_file=True)
         os._exit(0)
     try:
         GLib.idle_add(Gtk.main_quit)
     except Exception:
-        _release_lock()
+        _release_lock(remove_file=True)
         os._exit(0)
 
 
@@ -208,8 +173,11 @@ def _process_elapsed_ms() -> float:
         return (time.monotonic() - _START_TIME) * 1000.0
 
 
-def _import_gui():
-    global Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
+GdkX11 = None
+
+
+def _import_gui() -> None:
+    global Gdk, GdkPixbuf, GdkX11, Gio, GLib, Gtk, Pango
     import gi
 
     gi.require_version("Gtk", "3.0")
@@ -222,12 +190,75 @@ def _import_gui():
     from gi.repository import Gtk as _Gtk
     from gi.repository import Pango as _Pango
 
+    try:
+        gi.require_version("GdkX11", "3.0")
+        from gi.repository import GdkX11 as _GdkX11
+
+        GdkX11 = _GdkX11
+    except (ValueError, ImportError):
+        GdkX11 = None
+
     Gdk = _Gdk
     GdkPixbuf = _GdkPixbuf
     Gio = _Gio
     GLib = _GLib
     Gtk = _Gtk
     Pango = _Pango
+
+
+class _X11KeyChecker:
+    """Conexao X11 ctypes persistente para verificar se a tecla Win esta sozinha."""
+
+    def __init__(self) -> None:
+        self._x11 = None
+        self._dpy = None
+        self._win_codes: set[int] = set()
+        self._mapa = ctypes.create_string_buffer(32)
+        try:
+            x11 = ctypes.CDLL("libX11.so.6")
+            x11.XOpenDisplay.restype = ctypes.c_void_p
+            x11.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+            x11.XKeysymToKeycode.restype = ctypes.c_ubyte
+            x11.XQueryKeymap.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+            x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+            dpy = x11.XOpenDisplay(None)
+            if dpy:
+                self._x11 = x11
+                self._dpy = dpy
+                self._win_codes = {
+                    x11.XKeysymToKeycode(dpy, k) for k in (0xFFEB, 0xFFEC)
+                } - {0}
+        except (OSError, AttributeError):
+            self._x11 = None
+            self._dpy = None
+
+    def query_state(self) -> str:
+        """Retorna 'clear', 'only_win' ou 'other_key'."""
+        if not self._dpy or not self._x11 or not self._win_codes:
+            return "clear"
+        try:
+            self._x11.XQueryKeymap(self._dpy, self._mapa)
+        except Exception:
+            return "clear"
+        baixas = {
+            i * 8 + b
+            for i, v in enumerate(self._mapa.raw)
+            for b in range(8)
+            if (v >> b) & 1
+        }
+        if not (baixas & self._win_codes):
+            return "clear"
+        if baixas - self._win_codes:
+            return "other_key"
+        return "only_win"
+
+    def close(self) -> None:
+        if self._dpy and self._x11:
+            try:
+                self._x11.XCloseDisplay(self._dpy)
+            except Exception:
+                pass
+            self._dpy = None
 
 
 WIN_WIDTH = 600
@@ -238,23 +269,59 @@ PIN_COLS = 6
 PIN_ROWS = 3
 MAX_PINNED = PIN_COLS * PIN_ROWS
 MAX_RECENT = 6
+MAX_SEARCH_RESULTS = 12
+ICON_CACHE_MAX = 300
+SEARCH_DEBOUNCE_MS = 40
+FOCUS_CLOSE_DEBOUNCE_S = 0.350
+REFRESH_DELAY_MS = 1500
+WIN_POLL_INTERVAL_MS = 12
+WIN_POLL_TIMEOUT_S = 5.0
+WARMUP_PIN_BATCH = 4
 
 CONFIG_DIR = os.path.expanduser("~/.config/win11-start")
+FACE_FILE = os.path.expanduser("~/.face")
+PINNED_FILE = os.path.join(CONFIG_DIR, "pinned.json")
+SELF_FILE = os.path.abspath(__file__)
+
+_ICON_CACHE: OrderedDict[tuple[str, int], object] = OrderedDict()
+
+
+def _clear_icon_cache() -> None:
+    _ICON_CACHE.clear()
+
+
+def _snapshot_watched_mtimes() -> dict[str, int]:
+    snap: dict[str, int] = {}
+    targets = [FACE_FILE, SELF_FILE]
+    try:
+        for name in os.listdir(CONFIG_DIR):
+            targets.append(os.path.join(CONFIG_DIR, name))
+    except OSError:
+        pass
+    for path in targets:
+        try:
+            st = os.stat(path)
+            snap[path] = st.st_mtime_ns
+        except OSError:
+            pass
+    return snap
 
 
 def _taskbar_centered() -> bool:
     """Le o alinhamento da barra (mesma chave usada em Configuracoes)."""
     import subprocess
+
     try:
         r = subprocess.run(
             ["xfconf-query", "-c", "xfce4-panel", "-p", "/plugins/plugin-20/expand"],
-            capture_output=True, text=True, timeout=1,
+            capture_output=True,
+            text=True,
+            timeout=1,
         )
         return r.stdout.strip().lower() != "false"
     except (OSError, subprocess.SubprocessError):
         return True
 
-PINNED_FILE = os.path.join(CONFIG_DIR, "pinned.json")
 
 DEFAULT_PINNED = [
     "google-chrome",
@@ -474,10 +541,6 @@ def _desktop_id(raw_id: str) -> str:
     return raw
 
 
-def _short_id(raw_id: str) -> str:
-    return raw_id[:-8] if raw_id.endswith(".desktop") else raw_id
-
-
 def _load_pinned_ids() -> list[str]:
     import json
 
@@ -539,7 +602,47 @@ def _resolve_desktop_app(raw_id: str):
     return info
 
 
+def _get_cached_pixbuf(gicon, fallback: str, size: int):
+    gkey = None
+    if gicon is not None:
+        try:
+            gkey = gicon.to_string()
+        except Exception:
+            gkey = None
+    key = (gkey or fallback, size)
+    pb = _ICON_CACHE.get(key)
+    if pb is not None:
+        _ICON_CACHE.move_to_end(key)
+        return pb
+
+    theme = Gtk.IconTheme.get_default()
+    if theme is not None:
+        try:
+            if gicon is not None:
+                info = theme.lookup_by_gicon(gicon, size, Gtk.IconLookupFlags.FORCE_SIZE)
+                if info is not None:
+                    pb = info.load_icon()
+        except Exception:
+            pb = None
+        if pb is None:
+            try:
+                pb = theme.load_icon(fallback, size, Gtk.IconLookupFlags.FORCE_SIZE)
+            except Exception:
+                pb = None
+
+    if pb is not None:
+        if len(_ICON_CACHE) >= ICON_CACHE_MAX:
+            _ICON_CACHE.popitem(last=False)
+        _ICON_CACHE[key] = pb
+    return pb
+
+
 def _make_icon_widget(gicon, fallback: str, size: int):
+    pb = _get_cached_pixbuf(gicon, fallback, size)
+    if pb is not None:
+        img = Gtk.Image.new_from_pixbuf(pb)
+        img.set_pixel_size(size)
+        return img
     if gicon is not None:
         img = Gtk.Image.new_from_gicon(gicon, Gtk.IconSize.DND)
     else:
@@ -601,7 +704,7 @@ def _run_cmd_fallback(primary: list[str], fallback: list[str] | None = None) -> 
         pass
 
 
-def _create_start_menu_window():
+def _create_start_menu_window(key_checker: _X11KeyChecker | None = None):
     class StartMenuWindow(Gtk.Window):
         def __init__(self) -> None:
             super().__init__(type=Gtk.WindowType.TOPLEVEL)
@@ -615,6 +718,7 @@ def _create_start_menu_window():
             self.set_type_hint(Gdk.WindowTypeHint.DIALOG)
             self.set_default_size(WIN_WIDTH, WIN_HEIGHT)
             self.set_size_request(WIN_WIDTH, WIN_HEIGHT)
+            self.add_events(Gdk.EventMask.PROPERTY_CHANGE_MASK)
 
             # Visual RGBA para cantos arredondados quando ha composicao
             screen = self.get_screen()
@@ -628,18 +732,35 @@ def _create_start_menu_window():
 
             self._apply_css()
 
+            self._key_checker = key_checker
+            self._terminating = False
             self._popup_depth = 0
+            self._active_popup = None
             self._dialog_open = False
             self._focus_check_id = 0
+            self._search_timeout_id = 0
+            self._suppress_search_change = False
+            self._refresh_timeout_id = 0
+            self._refresh_idle_id = 0
+            self._refresh_parts: list = []
+            self._popup_geracao = 0
+            self._dialog = None
+            self._win_wait_id = 0
+            self._win_wait_deadline = 0.0
+            self._last_focus_close_at = 0.0
             self._closing = False
             self._first_draw_done = False
+
+            self._taskbar_is_centered = _taskbar_centered()
+            self._watched_mtimes = _snapshot_watched_mtimes()
 
             self._pinned_ids: list[str] = _load_pinned_ids()
             self._pinned_set: set[str] = set(self._pinned_ids)
             self._shown_pinned_count = 0
 
-            # Carregamento tardio (somente apos o primeiro "draw")
+            # Dados carregados no aquecimento em idle (ou apos primeiro draw no --bench)
             self._apps_loaded = False
+            self._apps_dirty = False
             self._all_apps: list[dict] = []
             self._all_apps_built = False
             self._recent_loaded = False
@@ -649,16 +770,40 @@ def _create_start_menu_window():
             self._current_results: list[dict] = []
             self._last_query = ""
 
+            # Maquina de estados do aquecimento
+            self._warmup_idle_id = 0
+            self._warmup_step_name = "realize"
+            self._warmup_pin_idx = 0
+            self._warmed_up = False
+            self._on_warmup_done = None
+
+            # Monitor de instalacao/remocao de apps
+            self._app_monitor = None
+            if RESIDENT_MODE and not BENCH_MODE and not BENCH_RESIDENT_MODE:
+                try:
+                    self._app_monitor = Gio.AppInfoMonitor.get()
+                    self._app_monitor.connect("changed", self._on_app_monitor_changed)
+                    Gtk.IconTheme.get_default().connect(
+                        "changed", self._on_app_monitor_changed
+                    )
+                except Exception:
+                    self._app_monitor = None
+
             self._build_ui()
             self._position_window()
 
             self.connect("key-press-event", self._on_key_press)
             self.connect("focus-out-event", self._on_focus_out)
             self.connect("delete-event", self._on_delete)
-            self._draw_handler_id = self.connect("draw", self._on_first_draw)
+            self._draw_handler_id = 0
 
-            self.show_all()
-            self._search_entry.grab_focus()
+            if BENCH_MODE:
+                self._draw_handler_id = self.connect("draw", self._on_first_draw)
+                self.show()
+                self._search_entry.grab_focus()
+            else:
+                # Mantem a janela escondida ate pedido de abertura (ou bench-residente)
+                self._start_warmup()
 
         def _apply_css(self) -> None:
             provider = Gtk.CssProvider()
@@ -668,6 +813,18 @@ def _create_start_menu_window():
                 Gtk.StyleContext.add_provider_for_screen(
                     screen, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
                 )
+
+        def _ensure_realized_with_mask(self) -> None:
+            if not self.get_realized():
+                self.realize()
+            gdk_win = self.get_window()
+            if gdk_win is not None:
+                try:
+                    gdk_win.set_events(
+                        gdk_win.get_events() | Gdk.EventMask.PROPERTY_CHANGE_MASK
+                    )
+                except Exception:
+                    pass
 
         def _position_window(self) -> None:
             display = Gdk.Display.get_default()
@@ -693,7 +850,7 @@ def _create_start_menu_window():
             geo = monitor.get_geometry()
             work = monitor.get_workarea()
             # Abre junto do botao Iniciar: a esquerda ou no centro, conforme a barra
-            if _taskbar_centered():
+            if self._taskbar_is_centered:
                 x = work.x + (work.width - WIN_WIDTH) // 2
             else:
                 x = work.x + TASKBAR_GAP
@@ -729,7 +886,7 @@ def _create_start_menu_window():
             self._search_entry.set_placeholder_text(
                 "Pesquisar aplicativos, configurações e documentos"
             )
-            self._search_entry.connect("search-changed", self._on_search_changed)
+            self._search_entry.connect("changed", self._on_search_changed)
             self._search_entry.connect("activate", self._on_search_activate)
             content.pack_start(self._search_entry, False, False, 0)
 
@@ -828,7 +985,7 @@ def _create_start_menu_window():
             footer.set_name("start-footer")
 
             user_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-            avatar = _load_circular_avatar(os.path.expanduser("~/.face"), 30)
+            avatar = _load_circular_avatar(FACE_FILE, 30)
             user_box.pack_start(avatar, False, False, 0)
 
             real_name = GLib.get_real_name()
@@ -854,6 +1011,267 @@ def _create_start_menu_window():
             card.pack_end(footer, False, False, 0)
 
             self._stack.set_visible_child_name("home")
+            # Mostra todos os filhos sem mapear a janela toplevel
+            card.show_all()
+
+        # ---------- Aquecimento em idle ----------
+        def _start_warmup(self) -> None:
+            if self._warmup_idle_id or self._warmed_up:
+                return
+            self._warmup_step_name = "realize"
+            self._warmup_pin_idx = 0
+            self._warmup_idle_id = GLib.idle_add(self._warmup_step, priority=GLib.PRIORITY_LOW)
+
+        def _warmup_step(self) -> bool:
+            if self._terminating:
+                self._warmup_idle_id = 0
+                return False
+
+            step = self._warmup_step_name
+            if step == "realize":
+                self._ensure_realized_with_mask()
+                self._warmup_step_name = "apps"
+                return True
+
+            if step == "apps":
+                self._ensure_apps_loaded()
+                self._warmup_step_name = "settings_search"
+                return True
+
+            if step == "settings_search":
+                self._ensure_settings_search_loaded()
+                self._warmup_step_name = "recent_search"
+                return True
+
+            if step == "recent_search":
+                self._load_recent_search_items()
+                self._search_extra_loaded = True
+                self._warmup_step_name = "recent_grid"
+                return True
+
+            if step == "recent_grid":
+                self._populate_recent()
+                self._warmup_step_name = "pin_icons"
+                return True
+
+            if step == "pin_icons":
+                end = min(self._warmup_pin_idx + WARMUP_PIN_BATCH, len(self._pinned_ids))
+                for raw_id in self._pinned_ids[self._warmup_pin_idx : end]:
+                    info = _resolve_desktop_app(raw_id)
+                    if info is not None:
+                        _get_cached_pixbuf(info.get_icon(), "application-x-executable", 32)
+                self._warmup_pin_idx = end
+                if self._warmup_pin_idx >= len(self._pinned_ids):
+                    self._warmup_step_name = "done"
+                return True
+
+            self._warmup_idle_id = 0
+            self._warmed_up = True
+            cb = self._on_warmup_done
+            self._on_warmup_done = None
+            if cb is not None:
+                cb()
+            return False
+
+        # ---------- Controle de abertura/fechamento e Win sozinha ----------
+        def request_toggle(self) -> None:
+            if self._terminating:
+                return
+            if self._win_wait_id:
+                # Sinais repetidos durante a espera sao ignorados
+                return
+            if self._key_checker is None:
+                self._do_toggle()
+                return
+            state = self._key_checker.query_state()
+            if state == "clear":
+                self._do_toggle()
+            elif state == "only_win":
+                self._win_wait_deadline = time.monotonic() + WIN_POLL_TIMEOUT_S
+                self._win_wait_id = GLib.timeout_add(
+                    WIN_POLL_INTERVAL_MS, self._poll_win_release
+                )
+            # "other_key" -> cancela
+
+        def _poll_win_release(self) -> bool:
+            if self._terminating or self._key_checker is None:
+                self._win_wait_id = 0
+                return False
+            if time.monotonic() >= self._win_wait_deadline:
+                self._win_wait_id = 0
+                return False
+            state = self._key_checker.query_state()
+            if state == "only_win":
+                return True
+            self._win_wait_id = 0
+            if state == "clear":
+                self._do_toggle()
+            return False
+
+        def _do_toggle(self) -> None:
+            if self.get_visible():
+                self._close_app()
+            else:
+                if (time.monotonic() - self._last_focus_close_at) < FOCUS_CLOSE_DEBOUNCE_S:
+                    return
+                self._open_window()
+
+        def _open_window(self) -> None:
+            self._cancel_refresh_timer()
+            self._cancel_search_timeout()
+            if self._focus_check_id:
+                GLib.source_remove(self._focus_check_id)
+                self._focus_check_id = 0
+
+            self._closing = False
+            self._popup_depth = 0
+            self._dialog_open = False
+            self._active_popup = None
+
+            self._suppress_search_change = True
+            self._search_entry.set_text("")
+            self._suppress_search_change = False
+            self._last_query = ""
+            self._current_results = []
+            self._stack.set_visible_child_name("home")
+
+            self._position_window()
+            self._ensure_realized_with_mask()
+            self.show()
+
+            gdk_win = self.get_window()
+            ts = Gdk.CURRENT_TIME
+            if (
+                gdk_win is not None
+                and GdkX11 is not None
+                and isinstance(gdk_win, GdkX11.X11Window)
+            ):
+                try:
+                    gdk_win.set_events(
+                        gdk_win.get_events() | Gdk.EventMask.PROPERTY_CHANGE_MASK
+                    )
+                    ts = GdkX11.x11_get_server_time(gdk_win)
+                    gdk_win.set_user_time(ts)
+                except Exception:
+                    ts = Gdk.CURRENT_TIME
+
+            if ts != Gdk.CURRENT_TIME:
+                self.present_with_time(ts)
+            else:
+                self.present()
+            self._search_entry.grab_focus()
+
+        # ---------- Atualizacao pos-fechamento ----------
+        def _on_app_monitor_changed(self, _monitor) -> None:
+            self._apps_dirty = True
+            # Escondido: ja deixa pronto, para o programa novo aparecer na 1a abertura
+            if not self.get_visible():
+                self._schedule_refresh()
+
+        def _schedule_refresh(self) -> None:
+            self._cancel_refresh_timer()
+            if not RESIDENT_MODE or BENCH_MODE or BENCH_RESIDENT_MODE or self._terminating:
+                return
+            self._refresh_timeout_id = GLib.timeout_add(
+                REFRESH_DELAY_MS, self._on_refresh_timeout
+            )
+
+        def _cancel_refresh_timer(self) -> None:
+            if self._refresh_timeout_id:
+                GLib.source_remove(self._refresh_timeout_id)
+                self._refresh_timeout_id = 0
+            if self._refresh_idle_id:
+                GLib.source_remove(self._refresh_idle_id)
+                self._refresh_idle_id = 0
+
+        def _on_refresh_timeout(self) -> bool:
+            self._refresh_timeout_id = 0
+            if self.get_visible() or self._terminating:
+                return False
+            self._refresh_idle_id = GLib.idle_add(
+                self._run_refresh_idle, priority=GLib.PRIORITY_LOW
+            )
+            return False
+
+        def _run_refresh_idle(self) -> bool:
+            self._refresh_idle_id = 0
+            if self.get_visible() or self._terminating:
+                return False
+
+            if _snapshot_watched_mtimes() != self._watched_mtimes:
+                self._reexec_resident()
+                return False
+
+            # Uma parte por vez: entre elas o menu atende a tecla Win na hora
+            partes = [self._refresh_taskbar, self._refresh_recents]
+            if self._apps_dirty:
+                partes += [self._refresh_apps, self._refresh_pins]
+            self._refresh_parts = partes
+            self._refresh_idle_id = GLib.timeout_add(40, self._run_refresh_part)
+            return False
+
+        def _run_refresh_part(self) -> bool:
+            if self.get_visible() or self._terminating or not self._refresh_parts:
+                self._refresh_idle_id = 0
+                return False
+            self._refresh_parts.pop(0)()
+            if self._refresh_parts:
+                return True
+            self._refresh_idle_id = 0
+            return False
+
+        def _refresh_taskbar(self) -> None:
+            self._taskbar_is_centered = _taskbar_centered()
+
+        def _refresh_recents(self) -> None:
+            self._recent_loaded = False
+            self._populate_recent()
+            self._load_recent_search_items()
+
+        def _refresh_apps(self) -> None:
+            # A lista "Todos" e refeita so quando a pessoa a abrir
+            _clear_icon_cache()
+            self._apps_loaded = False
+            self._all_apps_built = False
+            for child in self._all_box.get_children():
+                self._all_box.remove(child)
+            self._ensure_apps_loaded()
+
+        def _refresh_pins(self) -> None:
+            # So agora a mudanca esta toda aplicada (se reabrir antes, refaz depois)
+            self._apps_dirty = False
+            self._pinned_ids = _load_pinned_ids()
+            self._pinned_set = set(self._pinned_ids)
+            self._populate_pinned_grid()
+
+        def _reexec_resident(self) -> None:
+            self._terminating = True
+            self.cancel_timers()
+            if self._key_checker is not None:
+                self._key_checker.close()
+            _release_lock(remove_file=False)
+            lib_dir = os.path.dirname(SELF_FILE)
+            argv = [sys.executable, "-c", _BOOT_SCRIPT, lib_dir, "--residente"]
+            # Ate o novo processo instalar o tratador, um USR1 o encerraria.
+            # "Ignorar" sobrevive ao execv.
+            signal.signal(signal.SIGUSR1, signal.SIG_IGN)
+            try:
+                os.execv(sys.executable, argv)
+            except OSError:
+                os._exit(1)
+
+        def cancel_timers(self) -> None:
+            self._cancel_refresh_timer()
+            self._cancel_search_timeout()
+            if self._focus_check_id:
+                GLib.source_remove(self._focus_check_id)
+                self._focus_check_id = 0
+            if self._win_wait_id:
+                GLib.source_remove(self._win_wait_id)
+                self._win_wait_id = 0
+            if self._warmup_idle_id:
+                GLib.source_remove(self._warmup_idle_id)
+                self._warmup_idle_id = 0
 
         # ---------- Fixados ----------
         def _populate_pinned_grid(self) -> None:
@@ -933,12 +1351,14 @@ def _create_start_menu_window():
             )
 
             def _on_response(dialog, _response_id):
+                self._dialog = None
                 dialog.destroy()
                 self._dialog_open = False
-                if not self._closing:
+                if not self._closing and self.get_visible():
                     self.present()
                     self._search_entry.grab_focus()
 
+            self._dialog = dlg
             dlg.connect("response", _on_response)
             dlg.show_all()
 
@@ -948,7 +1368,9 @@ def _create_start_menu_window():
                 self._pinned_ids = [x for x in self._pinned_ids if x != did]
                 self._pinned_set.discard(did)
             else:
-                self._pinned_ids = [x for x in self._pinned_ids if _resolve_desktop_app(x) is not None]
+                self._pinned_ids = [
+                    x for x in self._pinned_ids if _resolve_desktop_app(x) is not None
+                ]
                 self._pinned_set = set(self._pinned_ids)
                 if len(self._pinned_ids) >= MAX_PINNED:
                     self._show_pinned_full_notice()
@@ -956,21 +1378,29 @@ def _create_start_menu_window():
                 self._pinned_ids.append(did)
                 self._pinned_set.add(did)
             _save_pinned_ids(self._pinned_ids)
+            self._watched_mtimes = _snapshot_watched_mtimes()
             self._populate_pinned_grid()
 
         # ---------- Recomendados ----------
-        def _populate_recent_idle(self) -> bool:
-            if self._recent_loaded or self._closing:
-                return False
+        def _populate_recent(self) -> None:
+            for child in self._recent_grid.get_children():
+                self._recent_grid.remove(child)
+
             self._recent_loaded = True
+            show_rec = True
             try:
                 import json
+
                 with open(os.path.join(CONFIG_DIR, "settings.json"), encoding="utf-8") as fh:
                     if json.load(fh).get("show_recommended", True) is False:
-                        self._rec_title.hide()
-                        return False
+                        show_rec = False
             except (OSError, ValueError, AttributeError):
                 pass
+
+            if not show_rec:
+                self._rec_title.hide()
+                return
+            self._rec_title.show()
 
             try:
                 mgr = Gtk.RecentManager.get_default()
@@ -984,17 +1414,13 @@ def _create_start_menu_window():
                 if len(found) >= MAX_RECENT:
                     break
                 uri = it.get_uri()
-                if not uri:
+                if not uri or not uri.startswith("file://"):
                     continue
-                path = None
-                if uri.startswith("file://"):
-                    try:
-                        path, _ = GLib.filename_from_uri(uri)
-                    except GLib.Error:
-                        continue
-                    if not path or not os.path.exists(path):
-                        continue
-                else:
+                try:
+                    path, _ = GLib.filename_from_uri(uri)
+                except GLib.Error:
+                    continue
+                if not path or not os.path.exists(path):
                     continue
                 found.append((it, uri, path))
 
@@ -1004,7 +1430,7 @@ def _create_start_menu_window():
                 hint.get_style_context().add_class("empty-hint")
                 self._recent_grid.attach(hint, 0, 0, 2, 1)
                 self._recent_grid.show_all()
-                return False
+                return
 
             for idx, (it, uri, path) in enumerate(found):
                 name = it.get_display_name() or os.path.basename(path)
@@ -1039,6 +1465,11 @@ def _create_start_menu_window():
                 self._recent_grid.attach(btn, idx % 2, idx // 2, 1, 1)
 
             self._recent_grid.show_all()
+
+        def _populate_recent_idle(self) -> bool:
+            if self._recent_loaded or self._closing or self._terminating:
+                return False
+            self._populate_recent()
             return False
 
         # ---------- Indice de apps & Todos os aplicativos ----------
@@ -1079,7 +1510,7 @@ def _create_start_menu_window():
             self._all_apps = entries
 
         def _load_all_apps_idle(self) -> bool:
-            if self._closing:
+            if self._closing or self._terminating:
                 return False
             self._ensure_apps_loaded()
             return False
@@ -1133,6 +1564,62 @@ def _create_start_menu_window():
             self._stack.set_visible_child_name("all")
 
         # ---------- Pesquisa ----------
+        def _ensure_settings_search_loaded(self) -> None:
+            if self._settings_search_items:
+                return
+            self._settings_search_items = [
+                {
+                    "target": f"{mod}:{key}",
+                    "title": title,
+                    "norm_title": _normalize(title),
+                    "norm_kw": _normalize(kws),
+                }
+                for mod, key, title, kws in SETTINGS_INDEX
+            ]
+
+        def _load_recent_search_items(self) -> None:
+            rec_items = []
+            try:
+                mgr = Gtk.RecentManager.get_default()
+                items = mgr.get_items()
+                items.sort(key=lambda it: it.get_modified(), reverse=True)
+                seen_uris = set()
+                for it in items:
+                    uri = it.get_uri()
+                    if not uri or not uri.startswith("file://") or uri in seen_uris:
+                        continue
+                    seen_uris.add(uri)
+                    try:
+                        path, _ = GLib.filename_from_uri(uri)
+                    except GLib.Error:
+                        continue
+                    name = it.get_display_name() or os.path.basename(path)
+                    if not name:
+                        continue
+                    rec_items.append(
+                        {
+                            "uri": uri,
+                            "path": path,
+                            "name": name,
+                            "parent": os.path.basename(os.path.dirname(path)) or path,
+                            "gicon": it.get_gicon(),
+                            "norm_name": _normalize(name),
+                        }
+                    )
+            except Exception:
+                pass
+            self._recent_search_items = rec_items
+
+        def _cancel_search_timeout(self) -> None:
+            if self._search_timeout_id:
+                GLib.source_remove(self._search_timeout_id)
+                self._search_timeout_id = 0
+
+        def _run_pending_search(self) -> bool:
+            self._search_timeout_id = 0
+            self._run_search(self._search_entry.get_text().strip())
+            return False
+
         def _run_search(self, query: str) -> None:
             self._last_query = query
             if not query:
@@ -1143,46 +1630,8 @@ def _create_start_menu_window():
             self._ensure_apps_loaded()
             if not self._search_extra_loaded:
                 self._search_extra_loaded = True
-                self._settings_search_items = [
-                    {
-                        "target": f"{mod}:{key}",
-                        "title": title,
-                        "norm_title": _normalize(title),
-                        "norm_kw": _normalize(kws),
-                    }
-                    for mod, key, title, kws in SETTINGS_INDEX
-                ]
-                rec_items = []
-                try:
-                    mgr = Gtk.RecentManager.get_default()
-                    items = mgr.get_items()
-                    items.sort(key=lambda it: it.get_modified(), reverse=True)
-                    seen_uris = set()
-                    for it in items:
-                        uri = it.get_uri()
-                        if not uri or not uri.startswith("file://") or uri in seen_uris:
-                            continue
-                        seen_uris.add(uri)
-                        try:
-                            path, _ = GLib.filename_from_uri(uri)
-                        except GLib.Error:
-                            continue
-                        name = it.get_display_name() or os.path.basename(path)
-                        if not name:
-                            continue
-                        rec_items.append(
-                            {
-                                "uri": uri,
-                                "path": path,
-                                "name": name,
-                                "parent": os.path.basename(os.path.dirname(path)) or path,
-                                "gicon": it.get_gicon(),
-                                "norm_name": _normalize(name),
-                            }
-                        )
-                except Exception:
-                    pass
-                self._recent_search_items = rec_items
+                self._ensure_settings_search_loaded()
+                self._load_recent_search_items()
 
             norm_q = _normalize(query)
 
@@ -1218,18 +1667,25 @@ def _create_start_menu_window():
                     score = 1
                 else:
                     continue
-                if not os.path.exists(d["path"]):
-                    continue
                 scored.append((score, 2, d["norm_name"], "doc", d))
 
             scored.sort(key=lambda item: (item[0], item[1], item[2]))
+
+            # os.path.exists apenas nos itens que realmente vao aparecer (max 12)
+            shown_items = []
+            for _score, _kord, _key, kind, e in scored:
+                if len(shown_items) >= MAX_SEARCH_RESULTS:
+                    break
+                if kind == "doc" and not os.path.exists(e["path"]):
+                    continue
+                shown_items.append((kind, e))
 
             for child in self._search_list.get_children():
                 self._search_list.remove(child)
 
             self._current_results = []
-            if scored:
-                for _score, _kord, _key, kind, e in scored[:30]:
+            if shown_items:
+                for kind, e in shown_items:
                     row = Gtk.ListBoxRow()
                     hb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
                     hb.set_margin_top(6)
@@ -1262,7 +1718,10 @@ def _create_start_menu_window():
                         ebox.set_visible_window(False)
                         ebox.add(hb)
                         ebox.connect(
-                            "button-press-event", self._on_app_button_press, e["id"], e["info"]
+                            "button-press-event",
+                            self._on_app_button_press,
+                            e["id"],
+                            e["info"],
                         )
                         row.add(ebox)
                         self._search_list.add(row)
@@ -1345,7 +1804,16 @@ def _create_start_menu_window():
             self._stack.set_visible_child_name("search")
 
         def _on_search_changed(self, entry) -> None:
-            self._run_search(entry.get_text().strip())
+            if self._suppress_search_change:
+                return
+            self._cancel_search_timeout()
+            query = entry.get_text().strip()
+            if not query:
+                self._run_search("")
+                return
+            self._search_timeout_id = GLib.timeout_add(
+                SEARCH_DEBOUNCE_MS, self._run_pending_search
+            )
 
         def _activate_result_index(self, idx: int) -> None:
             if 0 <= idx < len(self._current_results):
@@ -1366,6 +1834,7 @@ def _create_start_menu_window():
                     self._open_uri_and_close(url)
 
         def _on_search_activate(self, entry) -> None:
+            self._cancel_search_timeout()
             query = entry.get_text().strip()
             if not query:
                 return
@@ -1393,12 +1862,25 @@ def _create_start_menu_window():
 
         # ---------- Menus (contexto e energia) ----------
         def _track_popup_menu(self, menu) -> None:
+            self._active_popup = menu
             self._popup_depth += 1
+            geracao = self._popup_geracao
 
             def _on_deactivate(_m):
+                if self._active_popup is menu:
+                    self._active_popup = None
+
                 def _release():
+                    menu.destroy()
+                    if geracao != self._popup_geracao:
+                        return False  # o menu Iniciar ja fechou depois deste popup
                     self._popup_depth = max(0, self._popup_depth - 1)
-                    if self._popup_depth == 0 and not self._dialog_open and not self._closing:
+                    if (
+                        self._popup_depth == 0
+                        and not self._dialog_open
+                        and not self._closing
+                        and self.get_visible()
+                    ):
                         if not self.is_active():
                             self._close_app(reason="focus-out")
                         else:
@@ -1480,14 +1962,16 @@ def _create_start_menu_window():
             dlg.set_default_response(Gtk.ResponseType.CANCEL)
 
             def _on_response(dialog, response_id):
+                self._dialog = None
                 dialog.destroy()
                 self._dialog_open = False
                 if response_id == Gtk.ResponseType.OK:
                     self._power_action(action)
-                elif not self._closing:
+                elif not self._closing and self.get_visible():
                     self.present()
                     self._search_entry.grab_focus()
 
+            self._dialog = dlg
             dlg.connect("response", _on_response)
             dlg.show_all()
 
@@ -1543,7 +2027,14 @@ def _create_start_menu_window():
             return False
 
         def _on_focus_out(self, _widget, _event) -> bool:
-            if BENCH_MODE or self._popup_depth > 0 or self._dialog_open or self._closing:
+            if (
+                BENCH_MODE
+                or BENCH_RESIDENT_MODE
+                or not self.get_visible()
+                or self._popup_depth > 0
+                or self._dialog_open
+                or self._closing
+            ):
                 return False
             if self._focus_check_id:
                 GLib.source_remove(self._focus_check_id)
@@ -1552,7 +2043,12 @@ def _create_start_menu_window():
 
         def _deferred_focus_check(self) -> bool:
             self._focus_check_id = 0
-            if self._closing or self._popup_depth > 0 or self._dialog_open:
+            if (
+                self._closing
+                or not self.get_visible()
+                or self._popup_depth > 0
+                or self._dialog_open
+            ):
                 return False
             if not self.is_active():
                 self._close_app(reason="focus-out")
@@ -1576,14 +2072,38 @@ def _create_start_menu_window():
         def _close_app(self, reason: str = "") -> None:
             if self._closing:
                 return
+            if not BENCH_MODE and not self.get_visible():
+                return
             self._closing = True
             if reason == "focus-out":
-                _record_focus_close()
+                self._last_focus_close_at = time.monotonic()
+            self._cancel_search_timeout()
             if self._focus_check_id:
                 GLib.source_remove(self._focus_check_id)
                 self._focus_check_id = 0
-            _release_lock()
-            Gtk.main_quit()
+            if self._active_popup is not None:
+                popup = self._active_popup
+                self._active_popup = None
+                try:
+                    popup.popdown()
+                except Exception:
+                    pass
+            self._popup_depth = 0
+            self._popup_geracao += 1
+            self._dialog_open = False
+            if self._dialog is not None:
+                dialogo = self._dialog
+                self._dialog = None
+                dialogo.destroy()
+
+            if BENCH_MODE:
+                _release_lock(remove_file=True)
+                Gtk.main_quit()
+                return
+
+            self.hide()
+            self._closing = False
+            self._schedule_refresh()
 
         def _on_first_draw(self, *_args) -> bool:
             if self._first_draw_done:
@@ -1597,41 +2117,144 @@ def _create_start_menu_window():
                 print(f"{elapsed_ms:.1f}", flush=True)
                 GLib.idle_add(self._close_app)
                 return False
-            # Tarefas pesadas somente apos a primeira pintura
             GLib.idle_add(self._populate_recent_idle)
             GLib.idle_add(self._load_all_apps_idle)
             return False
 
+        # ---------- Benchmark residente ----------
+        def run_bench_resident(self) -> None:
+            open_times: list[float] = []
+            search_times: list[tuple[str, float]] = []
+            queries = ["a", "ca", "cal", "con", "fire"]
+
+            def _do_one_open(idx: int) -> bool:
+                if idx >= 5:
+                    for q in queries:
+                        t0 = time.monotonic()
+                        self._run_search(q)
+                        search_times.append((q, (time.monotonic() - t0) * 1000.0))
+                    self._close_app()
+                    open_str = ", ".join(f"{t:.1f}" for t in open_times)
+                    open_avg = sum(open_times) / len(open_times) if open_times else 0.0
+                    search_str = ", ".join(f"{q}={t:.1f}" for q, t in search_times)
+                    search_avg = (
+                        sum(t for _, t in search_times) / len(search_times)
+                        if search_times
+                        else 0.0
+                    )
+                    print(f"aberturas_ms: [{open_str}] media={open_avg:.1f}ms", flush=True)
+                    print(f"buscas_ms: [{search_str}] media={search_avg:.1f}ms", flush=True)
+                    Gtk.main_quit()
+                    return False
+
+                handler_id = [0]
+                t0 = time.monotonic()
+
+                def _on_draw(*_args) -> bool:
+                    if handler_id[0]:
+                        self.disconnect(handler_id[0])
+                        handler_id[0] = 0
+                        open_times.append((time.monotonic() - t0) * 1000.0)
+                        self._close_app()
+                        GLib.timeout_add(30, _do_one_open, idx + 1)
+                    return False
+
+                handler_id[0] = self.connect("draw", _on_draw)
+                self._open_window()
+                return False
+
+            def _after_warmup() -> None:
+                GLib.timeout_add(30, _do_one_open, 0)
+
+            if self._warmed_up:
+                _after_warmup()
+            else:
+                self._on_warmup_done = _after_warmup
+
     return StartMenuWindow()
 
 
-def main() -> int:
-    global _in_gtk_main
-    if not _acquire_or_toggle_lock():
+def main(argv: list[str] | None = None) -> int:
+    global BENCH_MODE, BENCH_RESIDENT_MODE, RESIDENT_MODE, OPEN_ON_START
+    global _in_gtk_main, _terminate_requested
+
+    args = sys.argv[1:] if argv is None else list(argv)
+    BENCH_MODE = "--bench" in args
+    BENCH_RESIDENT_MODE = "--bench-residente" in args
+    RESIDENT_MODE = ("--residente" in args) or (not BENCH_MODE and not BENCH_RESIDENT_MODE)
+    OPEN_ON_START = "--abrir" in args
+
+    if not _acquire_lock(send_usr1_if_running=OPEN_ON_START):
         return 0
-    signal.signal(signal.SIGTERM, _on_sigterm)
-    signal.signal(signal.SIGINT, _on_sigterm)
+
+    signal.signal(signal.SIGTERM, _on_early_sigterm)
+    signal.signal(signal.SIGINT, _on_early_sigterm)
 
     _import_gui()
     if _terminate_requested:
-        _release_lock()
+        _release_lock(remove_file=True)
         return 0
 
-    win = _create_start_menu_window()
+    key_checker = _X11KeyChecker() if RESIDENT_MODE else None
+    win = _create_start_menu_window(key_checker=key_checker)
     if _terminate_requested:
-        _release_lock()
+        if key_checker is not None:
+            key_checker.close()
+        _release_lock(remove_file=True)
         return 0
 
-    win.present()
+    def _quit_clean(*_args) -> bool:
+        global _terminate_requested
+        _terminate_requested = True
+        win._terminating = True
+        win.cancel_timers()
+        if key_checker is not None:
+            key_checker.close()
+        _release_lock(remove_file=True)
+        if _in_gtk_main:
+            Gtk.main_quit()
+        return False
+
+    if RESIDENT_MODE:
+        def _on_sigusr1(*_args) -> bool:
+            win.request_toggle()
+            return True
+
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, _on_sigusr1)
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, _quit_clean)
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, _quit_clean)
+
+        display = Gdk.Display.get_default()
+        if display is not None:
+            try:
+                display.connect("closed", _quit_clean)
+            except Exception:
+                pass
+
+        # Grava o PID somente depois de instalar os tratadores
+        _write_pid_file()
+
+        if OPEN_ON_START:
+            GLib.idle_add(lambda: (win.request_toggle(), False)[1])
+    elif BENCH_RESIDENT_MODE:
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, _quit_clean)
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, _quit_clean)
+        win.run_bench_resident()
+
     _in_gtk_main = True
     if _terminate_requested:
-        _release_lock()
+        if key_checker is not None:
+            key_checker.close()
+        _release_lock(remove_file=True)
         return 0
     try:
         Gtk.main()
     finally:
         _in_gtk_main = False
-        _release_lock()
+        win.cancel_timers()
+        if key_checker is not None:
+            key_checker.close()
+        _release_lock(remove_file=True)
     return 0
 
 

@@ -319,6 +319,7 @@ See the full rules in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 - **Own code:** [MIT](LICENSE) license.
 - **Theme in `tema/Win11-Light/`:** **GPL-3.0** license, modified from [`yeyushengfan258/Win11-gtk-theme`](https://github.com/yeyushengfan258/Win11-gtk-theme). It is **not** MIT.
+- **Shortcuts in `applications/` taken from other projects:** each keeps its original license, listed in [TERCEIROS.md](TERCEIROS.md). They are **not** MIT.
 - **Wine symbol fonts:** generated locally on the installer's machine from free system fonts (nothing from Microsoft).
 - Full details in [TERCEIROS.md](TERCEIROS.md).
 

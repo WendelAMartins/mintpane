@@ -1,64 +1,98 @@
-#!/usr/bin/env python3
-"""Lancador minimo do Menu Iniciar estilo Windows 11 (permite cache .pyc)."""
+#!/bin/sh
+set -eu
 
-import os
-import sys
+want_open=1
+want_resident=1
+bench_mode=0
+bench_resident=0
 
+for arg in "$@"; do
+    case "$arg" in
+        --residente)
+            want_open=0
+            want_resident=1
+            ;;
+        --abrir)
+            want_open=1
+            want_resident=1
+            ;;
+        --bench)
+            bench_mode=1
+            want_resident=0
+            want_open=0
+            ;;
+        --bench-residente)
+            bench_resident=1
+            want_resident=0
+            want_open=0
+            ;;
+    esac
+done
 
-def _find_lib_dir() -> str:
-    env_dir = os.environ.get("WIN11_START_LIB")
-    candidates = []
-    if env_dir:
-        candidates.append(env_dir)
-    here = os.path.dirname(os.path.abspath(__file__))
-    candidates.append(os.path.abspath(os.path.join(here, "..", "start-lib")))
-    candidates.append(os.path.expanduser("~/.local/share/win11-start"))
-    for path in candidates:
-        if path and os.path.isfile(os.path.join(path, "win11_start.py")):
-            return path
-    return env_dir or candidates[-1]
+if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "$XDG_RUNTIME_DIR" ]; then
+    pid_file="$XDG_RUNTIME_DIR/win11-start.residente"
+else
+    pid_file="/tmp/win11-start-$(id -u).residente"
+fi
 
+if [ "$want_resident" -eq 1 ] && [ -r "$pid_file" ]; then
+    pid=$(tr -d '[:space:]' < "$pid_file" 2>/dev/null || true)
+    case "$pid" in
+        ''|*[!0-9]*)
+            pid=""
+            ;;
+    esac
+    if [ -n "$pid" ] && [ -r "/proc/$pid/cmdline" ]; then
+        cmdline=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null || true)
+        has_name=0
+        case "$cmdline" in
+            *win11_start*|*win11-start*) has_name=1 ;;
+        esac
+        has_res=0
+        case "$cmdline" in
+            *--residente*) has_res=1 ;;
+        esac
+        if [ "$has_name" -eq 1 ] && [ "$has_res" -eq 1 ]; then
+            if [ "$want_open" -eq 1 ]; then
+                if kill -USR1 "$pid" 2>/dev/null; then
+                    exit 0
+                fi
+            else
+                if kill -0 "$pid" 2>/dev/null; then
+                    exit 0
+                fi
+            fi
+        fi
+    fi
+fi
 
-def _win_sozinha() -> bool:
-    """O XFCE dispara o atalho ao APERTAR a tecla Win. Como no Windows, so abrimos
-    o menu quando ela e solta sem outra tecla (Win+E, Win+L, Win+seta...).
-    Aberto pelo mouse, a tecla nao esta apertada e isto retorna na hora."""
-    import ctypes
-    import time
+lib_dir=""
+if [ -n "${WIN11_START_LIB:-}" ] && [ -f "$WIN11_START_LIB/win11_start.py" ]; then
+    lib_dir="$WIN11_START_LIB"
+else
+    self_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+    cand1="$self_dir/../start-lib"
+    cand2="$HOME/.local/share/win11-start"
+    if [ -f "$cand1/win11_start.py" ]; then
+        lib_dir="$cand1"
+    elif [ -f "$cand2/win11_start.py" ]; then
+        lib_dir="$cand2"
+    elif [ -n "${WIN11_START_LIB:-}" ]; then
+        lib_dir="$WIN11_START_LIB"
+    else
+        lib_dir="$cand2"
+    fi
+fi
 
-    try:
-        x11 = ctypes.CDLL("libX11.so.6")
-        x11.XOpenDisplay.restype = ctypes.c_void_p
-        x11.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
-        x11.XKeysymToKeycode.restype = ctypes.c_ubyte
-        x11.XQueryKeymap.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
-        x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
-        dpy = x11.XOpenDisplay(None)
-    except (OSError, AttributeError):
-        return True
-    if not dpy:
-        return True
-    try:
-        win = {x11.XKeysymToKeycode(dpy, k) for k in (0xFFEB, 0xFFEC)} - {0}
-        mapa = ctypes.create_string_buffer(32)
-        limite = time.monotonic() + 5
-        while time.monotonic() < limite:
-            x11.XQueryKeymap(dpy, mapa)
-            baixas = {i * 8 + b for i, v in enumerate(mapa.raw) for b in range(8) if v >> b & 1}
-            if not baixas & win:
-                return True
-            if baixas - win:
-                return False
-            time.sleep(0.012)
-        return False
-    finally:
-        x11.XCloseDisplay(dpy)
+set --
+if [ "$bench_mode" -eq 1 ]; then
+    set -- --bench
+elif [ "$bench_resident" -eq 1 ]; then
+    set -- --bench-residente
+elif [ "$want_open" -eq 1 ]; then
+    set -- --residente --abrir
+else
+    set -- --residente
+fi
 
-
-if not _win_sozinha():
-    sys.exit(0)
-
-sys.path.insert(0, _find_lib_dir())
-import win11_start  # noqa: E402
-
-sys.exit(win11_start.main())
+exec python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import win11_start; raise SystemExit(win11_start.main(sys.argv[2:]))' "$lib_dir" "$@"

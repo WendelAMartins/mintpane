@@ -319,6 +319,7 @@ Veja as regras completas em [CONTRIBUTING.md](CONTRIBUTING.md).
 
 - **Código próprio:** licença [MIT](LICENSE).
 - **Tema em `tema/Win11-Light/`:** licença **GPL-3.0**, modificado a partir de [`yeyushengfan258/Win11-gtk-theme`](https://github.com/yeyushengfan258/Win11-gtk-theme). **Não** é MIT.
+- **Atalhos em `applications/` que vieram de outros projetos:** seguem a licença de cada um, listada em [TERCEIROS.md](TERCEIROS.md). **Não** são MIT.
 - **Fontes de símbolos do Wine:** geradas localmente no computador de quem instala, a partir de fontes livres do sistema (nada da Microsoft).
 - Detalhes completos em [TERCEIROS.md](TERCEIROS.md).
 
