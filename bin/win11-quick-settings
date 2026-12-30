@@ -93,16 +93,78 @@ def _volume_atual():
     return 50
 
 
-def _brilho_atual():
-    rc, out = _run(["brightnessctl", "-m"])
-    if rc == 0 and out:
-        partes = out.split(",")
-        if len(partes) >= 4 and partes[3].endswith("%"):
-            try:
-                return max(1, min(100, int(partes[3][:-1])))
-            except ValueError:
-                pass
+def _backlight_dir():
+    base = "/sys/class/backlight"
+    if not os.path.isdir(base):
+        return None
+    for nome in sorted(os.listdir(base)):
+        d = os.path.join(base, nome)
+        if os.path.isfile(os.path.join(d, "brightness")) and os.path.isfile(os.path.join(d, "max_brightness")):
+            return d
     return None
+
+
+def _monitores_conectados():
+    rc, out = _run(["xrandr", "--query"])
+    if rc != 0:
+        return []
+    return [linha.split()[0] for linha in out.splitlines() if " connected" in linha and linha.split()]
+
+
+def _brilho_atual():
+    if shutil.which("brightnessctl"):
+        rc, out = _run(["brightnessctl", "-m"])
+        if rc == 0 and out:
+            partes = out.split(",")
+            if len(partes) >= 4 and partes[3].endswith("%"):
+                try:
+                    return max(10, min(100, int(partes[3][:-1]))), "brightnessctl"
+                except ValueError:
+                    pass
+    bdir = _backlight_dir()
+    if bdir:
+        try:
+            with open(os.path.join(bdir, "brightness"), "r", encoding="utf-8") as f1:
+                cur = int(f1.read().strip())
+            with open(os.path.join(bdir, "max_brightness"), "r", encoding="utf-8") as f2:
+                mx = int(f2.read().strip())
+            if mx > 0:
+                modo = "sysfs" if os.access(os.path.join(bdir, "brightness"), os.W_OK) else "xrandr"
+                return max(10, min(100, round(cur * 100 / mx))), modo
+        except (OSError, ValueError):
+            pass
+    if shutil.which("xrandr") and _monitores_conectados():
+        rc, out = _run(["xrandr", "--verbose"])
+        if rc == 0:
+            m = re.search(r"Brightness:\s*([0-9.]+)", out)
+            if m:
+                try:
+                    return max(10, min(100, round(float(m.group(1)) * 100))), "xrandr"
+                except ValueError:
+                    pass
+        return 100, "xrandr"
+    return None, None
+
+
+def _definir_brilho(pct, modo):
+    pct = max(10, min(100, int(pct)))
+    if modo == "brightnessctl":
+        _run(["brightnessctl", "set", f"{pct}%"])
+        return
+    if modo == "sysfs":
+        bdir = _backlight_dir()
+        if bdir:
+            try:
+                with open(os.path.join(bdir, "max_brightness"), "r", encoding="utf-8") as f:
+                    mx = int(f.read().strip())
+                with open(os.path.join(bdir, "brightness"), "w", encoding="utf-8") as f:
+                    f.write(str(max(1, round(mx * pct / 100))))
+                return
+            except (OSError, ValueError):
+                pass
+    val = f"{pct / 100.0:.2f}"
+    for mon in _monitores_conectados():
+        _run(["xrandr", "--output", mon, "--brightness", val])
 
 
 class QuickSettingsWindow(Gtk.Window):
@@ -181,17 +243,16 @@ class QuickSettingsWindow(Gtk.Window):
             vbox.pack_start(vscale, True, True, 0)
             root.pack_start(vbox, False, False, 0)
 
-        if shutil.which("brightnessctl"):
-            br = _brilho_atual()
-            if br is not None:
-                bbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-                bbox.pack_start(Gtk.Image.new_from_icon_name("display-brightness-symbolic", Gtk.IconSize.MENU), False, False, 0)
-                bscale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 5, 100, 5)
-                bscale.set_draw_value(False)
-                bscale.set_value(br)
-                bscale.connect("value-changed", lambda s: _run(["brightnessctl", "set", f"{int(s.get_value())}%"]))
-                bbox.pack_start(bscale, True, True, 0)
-                root.pack_start(bbox, False, False, 0)
+        br, br_modo = _brilho_atual()
+        if br is not None and br_modo is not None:
+            bbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            bbox.pack_start(Gtk.Image.new_from_icon_name("display-brightness-symbolic", Gtk.IconSize.MENU), False, False, 0)
+            bscale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 10, 100, 5)
+            bscale.set_draw_value(False)
+            bscale.set_value(br)
+            bscale.connect("value-changed", lambda s, m=br_modo: _definir_brilho(s.get_value(), m))
+            bbox.pack_start(bscale, True, True, 0)
+            root.pack_start(bbox, False, False, 0)
 
         footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
         cfg_btn = Gtk.Button()
