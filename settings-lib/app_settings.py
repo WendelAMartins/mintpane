@@ -311,10 +311,93 @@ class Win11SettingsApp(Gtk.Window):
         import tema_ui
         dark_css = b"""
 window.win11-settings,
-window.win11-settings > box { background-color: #202020; color: #f3f3f3; }
-window.win11-settings list,
-window.win11-settings row { background-color: transparent; color: #f3f3f3; }
-window.win11-settings entry { background-color: #2d2d2d; color: #ffffff; border-color: #454545; }
+window.win11-settings > box,
+.win11-sidebar,
+.win11-sidebar scrolledwindow,
+.win11-sidebar viewport,
+.win11-sidebar list,
+scrolledwindow.win11-content,
+scrolledwindow.win11-content > viewport,
+viewport.win11-viewport,
+.win11-content-box {
+    background-color: #202020;
+    background-image: none;
+    color: #f3f3f3;
+}
+.win11-sidebar list row {
+    background-color: transparent;
+    color: #f3f3f3;
+}
+.win11-sidebar list row:hover {
+    background-color: #2d2d2d;
+    color: #ffffff;
+}
+.win11-sidebar list row:selected,
+.win11-sidebar list row:selected:hover {
+    background-color: #323232;
+    color: #ffffff;
+}
+entry.sidebar-search {
+    background-color: #2b2b2b;
+    border-color: #3d3d3d;
+    border-bottom-color: #6b6b6b;
+    color: #f3f3f3;
+}
+entry.sidebar-search placeholder {
+    color: #a8a8a8;
+}
+.win11-divider {
+    background-color: #383838;
+}
+.page-title,
+.section-title,
+.card-title,
+.breadcrumb-current,
+button.back-btn {
+    color: #f3f3f3;
+}
+.page-subtitle,
+.card-subtitle,
+.loading-label,
+.subpage-parent-hint,
+button.breadcrumb-btn,
+.breadcrumb-sep {
+    color: #bdbdbd;
+}
+button.back-btn:hover {
+    background-color: #323232;
+}
+frame.settings-card,
+button.settings-card {
+    background-color: #2b2b2b;
+    border-color: #3a3a3a;
+    color: #f3f3f3;
+}
+button.settings-card:hover {
+    background-color: #323232;
+    border-color: #4a4a4a;
+}
+button.settings-card:active {
+    background-color: #383838;
+}
+button.win11-btn {
+    background-color: #333333;
+    border-color: #4a4a4a;
+    color: #f3f3f3;
+}
+button.win11-btn:hover {
+    background-color: #3e3e3e;
+    border-color: #0067c0;
+}
+list.apps-list,
+list.apps-list row {
+    background-color: #2b2b2b;
+    border-bottom-color: #3a3a3a;
+    color: #f3f3f3;
+}
+list.apps-list row:hover {
+    background-color: #343434;
+}
 """
         provider.load_from_data(tema_ui.montar_css(CSS, dark_css))
         screen = Gdk.Screen.get_default()
