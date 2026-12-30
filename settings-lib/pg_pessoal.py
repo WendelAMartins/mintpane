@@ -573,12 +573,15 @@ def build_cores(app, box):
         current, dark_theme, light_theme = result
         is_dark = "dark" in current.lower()
 
+        import tema_ui
+        prefs = tema_ui.carregar()
         if dark_theme:
             options = [("light", "Claro"), ("dark", "Escuro")]
             active_id = "dark" if is_dark else "light"
 
             def _change_mode(mode_id):
                 target = dark_theme if mode_id == "dark" else light_theme
+                tema_ui.salvar(modo="escuro" if mode_id == "dark" else "claro")
                 return ui.xset("xsettings", "/Net/ThemeName", "string", target)
 
             content.pack_start(
@@ -593,20 +596,34 @@ def build_cores(app, box):
                 False, False, 0,
             )
         else:
+            def _change_mode_app(mode_id):
+                tema_ui.salvar(modo="escuro" if mode_id == "dark" else "claro")
+                return True
+
             content.pack_start(
-                ui.make_card(
+                ui.combo_row(
                     "Escolher o modo",
-                    "Modo claro ativo. Nenhum tema escuro compatível está instalado neste computador.",
-                    "weather-clear",
+                    "Aplica nos apps do MintPane (reabra para atualizar)",
+                    "preferences-desktop-theme",
+                    [("light", "Claro"), ("dark", "Escuro")],
+                    "dark" if prefs["modo"] == "escuro" else "light",
+                    _change_mode_app,
                 ),
                 False, False, 0,
             )
 
+        def _change_accent(cor_hex):
+            tema_ui.salvar(cor_destaque=cor_hex)
+            return True
+
         content.pack_start(
-            ui.make_card(
+            ui.combo_row(
                 "Cor de destaque",
-                "Azul padrão (#0067c0) aplicado aos controles e destaques",
+                "Aplicada aos controles e destaques (reabra o app para atualizar)",
                 "preferences-desktop-color",
+                tema_ui.CORES_DESTAQUE,
+                prefs["cor_destaque"],
+                _change_accent,
             ),
             False, False, 0,
         )
