@@ -443,7 +443,7 @@ def desinstalar(prog_id, prefix=None):
             return 1, f"O desinstalador terminou, mas '{alvo['nome']}' ainda aparece como instalado."
         return proc.returncode, f"O desinstalador terminou com código {proc.returncode}."
     except FileNotFoundError:
-        return 127, "Wine não encontrado. Rode: sudo bash ~/.local/share/win11-sistema/preparar-programas.sh"
+        return 127, "Wine não encontrado. Rode: sudo bash ~/.local/share/win11-programas/app/preparar-programas.sh"
     except Exception as e:
         return 1, str(e)
 

@@ -83,8 +83,12 @@ if [[ -d "$I" && -d "$SD/icones-disco" ]]; then
 fi
 
 # Oculta apenas pastas padrao nao usadas na pasta pessoal (Ctrl+H mostra); nada e movido nem apagado
-for n in Modelos "Público"; do
-    grep -qxF "$n" "$HOME/.hidden" 2>/dev/null || printf '%s\n' "$n" >> "$HOME/.hidden"
+for tipo_xdg in TEMPLATES PUBLICSHARE; do
+    pasta_xdg="$(xdg-user-dir "$tipo_xdg" 2>/dev/null || true)"
+    if [[ -n "$pasta_xdg" && "$pasta_xdg" != "$HOME" && "$pasta_xdg" == "$HOME/"* ]]; then
+        n="$(basename "$pasta_xdg")"
+        grep -qxF "$n" "$HOME/.hidden" 2>/dev/null || printf '%s\n' "$n" >> "$HOME/.hidden"
+    fi
 done
 
 # Area de Trabalho e Windows+E abrem "Este Computador" (lancador da barra e gerenciado apenas por barra.sh)
@@ -180,7 +184,7 @@ fi
 
 # Reinicia o servico com a versao nova (so se nao houver janela do Explorador aberta)
 if ! wmctrl -lx 2>/dev/null | grep -i 'win11-explorer' >/dev/null; then
-    pkill -u "$USER" -f "$EX( |\$)" 2>/dev/null || true
+    pkill -u "$(id -u)" -f "$EX( |\$)" 2>/dev/null || true
     sleep 1
     setsid "$EX" --servico >/dev/null 2>&1 &
 fi

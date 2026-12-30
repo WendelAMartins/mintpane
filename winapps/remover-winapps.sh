@@ -4,6 +4,11 @@
 
 set -euo pipefail
 
+if [[ "${EUID}" -eq 0 ]]; then
+    echo "Erro: nao execute remover-winapps.sh com sudo ou como root." >&2
+    exit 1
+fi
+
 BASE_DIR="${HOME}/.local/share/win11-programas"
 APP_DIR="${BASE_DIR}/app"
 PREFIXO="${BASE_DIR}/prefixo"
@@ -76,7 +81,7 @@ if [[ -d "$PREFIXO" ]]; then
     if [[ "$apagar" == "s" || "$apagar" == "sim" || "$apagar" == "y" || "$apagar" == "yes" ]]; then
         if [[ -f "${BASE_DIR}/atalhos-gerenciados.txt" ]]; then
             while IFS= read -r desk; do
-                [[ -n "$desk" && "$desk" == *.desktop && -f "$desk" ]] || continue
+                [[ -n "$desk" && "$desk" == *.desktop && "$desk" == "$HOME/"* && "$desk" != *"/../"* && "$desk" != *"/.." && -f "$desk" && ! -L "$desk" ]] || continue
                 rm -f "$desk" 2>/dev/null || true
             done < "${BASE_DIR}/atalhos-gerenciados.txt"
         fi

@@ -11,7 +11,7 @@ Vale para qualquer programa; nada específico de um só.
    - Tipo decidido pelo conteúdo (MZ, OLE, ELF, ar), não só pela extensão.
    - Arquivo vindo de Downloads ou que pareça instalador: diálogo estilo Windows "Deseja abrir este arquivo?" com nome, editor (se der para ler da versão do PE) e o aviso de que programas de fora da loja podem conter vírus. Botões Executar/Cancelar, foco em Cancelar. Programa já instalado abre direto, sem diálogo.
    - Primeira vez: prepara o prefixo com uma janela "Preparando para programas do Windows..." sem travar a interface.
-   - Se o Wine não existir: mensagem dizendo para rodar `sudo bash ~/.local/share/win11-sistema/preparar-programas.sh`.
+   - Se o Wine não existir: mensagem dizendo para rodar `sudo bash ~/.local/share/win11-programas/app/preparar-programas.sh`.
    - Se o programa falhar ao abrir (código != 0 em menos de 10 s): mensagem clara em português, com botão para ver o registro em ~/.cache/win11-programas/ (últimos 5 registros, no máximo 1 MB cada).
    - Drivers (.sys/.inf), antivírus e programas ARM/16 bits: explicar que não funcionam no Linux.
 2. `preparar-prefixo.sh` (idempotente, com versão gravada em arquivo): prefixo próprio `~/.local/share/win11-programas/prefixo`, 64 bits com suporte a 32.

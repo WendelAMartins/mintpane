@@ -206,7 +206,7 @@ if [[ "$MODO" == "instalar" ]]; then
 Type=Application
 Name=Num Lock Inteligente (Win11)
 Comment=Liga o Num Lock no login somente se houver teclado externo com teclado numerico
-Exec=$BIN_DIR/win11-numlock
+Exec="$BIN_DIR/win11-numlock"
 OnlyShowIn=XFCE;
 Terminal=false
 Hidden=false

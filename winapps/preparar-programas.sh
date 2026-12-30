@@ -1,11 +1,11 @@
 #!/bin/bash
-# Instala o suporte a programas do Windows (Wine) e as ferramentas do GitHub.
+# Instala o suporte a programas do Windows (Wine).
 # Só repositórios já configurados no sistema. Uso: sudo bash preparar-programas.sh
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "Rode com: sudo bash $0"; exit 1; }
 dpkg --add-architecture i386
 apt-get update
-PACOTES=(wine wine64 wine32:i386 icoutils python3-fonttools git gh)
+PACOTES=(wine wine64 wine32:i386 icoutils python3-fonttools)
 # Em variavel: "apt | grep -q" com pipefail falha ao acaso (SIGPIPE) e pularia esta trava
 SIMULACAO="$(apt-get -s install "${PACOTES[@]}")"
 if grep -q '^Remv' <<< "$SIMULACAO"; then
