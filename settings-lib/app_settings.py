@@ -398,6 +398,42 @@ list.apps-list row {
 list.apps-list row:hover {
     background-color: #343434;
 }
+window.win11-settings combobox button.combo,
+window.win11-settings combobox > box > button.combo {
+    background-color: #333333;
+    background-image: none;
+    border: 1px solid #4a4a4a;
+    color: #f3f3f3;
+    box-shadow: none;
+}
+window.win11-settings combobox button.combo:hover {
+    background-color: #3e3e3e;
+    border-color: #0067c0;
+}
+window.win11-settings menu,
+window.win11-settings popover {
+    background-color: #2b2b2b;
+    color: #f3f3f3;
+    border: 1px solid #454545;
+}
+window.win11-settings menuitem:hover {
+    background-color: #3c3c3c;
+    color: #ffffff;
+}
+window.win11-settings scale trough {
+    background-color: #4a4a4a;
+    border: none;
+}
+window.win11-settings scale highlight {
+    background-color: #0067c0;
+    border: none;
+}
+window.win11-settings scale slider {
+    background-color: #f3f3f3;
+    background-image: none;
+    border: 2px solid #0067c0;
+    box-shadow: none;
+}
 """
         provider.load_from_data(tema_ui.montar_css(CSS, dark_css))
         screen = Gdk.Screen.get_default()
