@@ -182,6 +182,8 @@ The numbers below were measured on the reference laptop (Celeron N3350, 3.6 GB R
 | Full panel (`xfce4-panel` + items) | **about 70 MB** | Real memory (PSS) |
 | Desktop (`xfdesktop`) | **24 MB** | Real memory (PSS) |
 | Compressed memory (`zswap` with `lz4`) | **4.2×** in **14 microseconds** per 4 KB page | **182-page** sample |
+| On-demand update, Bluetooth and printer tray icons | **about 100 MB less** with no paired device and no printer | Real memory (PSS) of all three, before `otimizar-bandeja.sh` |
+| Boot time with `otimizar-inicio.sh` | from **58.2 s** to **53.9 s** | One boot each (`systemd-analyze`); varies between boots |
 | Initial Wine setup | **about 40 s** (one time) and **1.3 GB** on disk | First Wine prefix creation |
 | Restore (`./restaurar.sh`) | **Everything reverts** | Tested; only icon positions and the screenshot tool configuration remain |
 
@@ -277,7 +279,18 @@ sudo bash otimizar/otimizar-sistema.sh
 
 # No sudo: disables AV1 video in Firefox when the CPU lacks hardware AV1 decoding
 bash otimizar/otimizar-usuario.sh
+
+# No sudo: only opens the Bluetooth and printer icons if there is a paired device or a printer,
+# and replaces the update icon with a notice every 12 h (takes effect at next login)
+bash otimizar/otimizar-bandeja.sh
+
+# With sudo: disables unused boot services and shortens the GRUB timeout to 3 s
+sudo bash otimizar/otimizar-inicio.sh
 ```
+
+`otimizar-inicio.sh` runs `update-grub`; if it fails or the menu loses an entry, the previous menu is restored. With two systems on the computer, you get 3 seconds to choose.
+
+If you add a printer or a modem later, run `sudo bash otimizar/otimizar-inicio.sh --desfazer` and apply again. The printer icon comes back by itself at the next login.
 
 ### Boot and login screens (optional)
 
@@ -317,6 +330,12 @@ sudo bash otimizar/otimizar-sistema.sh --desfazer
 
 # Undoes the Firefox AV1 setting (close Firefox first)
 bash otimizar/otimizar-usuario.sh --desfazer
+
+# Restores normal tray icon autostart and removes the update check timer
+bash otimizar/otimizar-bandeja.sh --desfazer
+
+# Re-enables services it disabled and removes the 3 s GRUB timeout override
+sudo bash otimizar/otimizar-inicio.sh --desfazer
 ```
 
 ### System screens
@@ -330,8 +349,8 @@ sudo bash /var/backups/win11-visual/desfazer-sistema.sh
 
 ## Security and privacy
 
-- **No hidden `sudo`:** `./instalar.sh`, `./restaurar.sh`, `winapps/instalar-winapps.sh`, `winapps/remover-winapps.sh`, `melhorias/instalar-melhorias.sh`, and `otimizar/otimizar-usuario.sh` run strictly inside your home directory and refuse to run as root where applicable.
-- **Administrator steps kept separate:** `winapps/preparar-programas.sh`, `melhorias/preparar-melhorias.sh`, `otimizar/otimizar-sistema.sh`, and `sistema/instalar-sistema.sh` are isolated and explicit.
+- **No hidden `sudo`:** `./instalar.sh`, `./restaurar.sh`, `winapps/instalar-winapps.sh`, `winapps/remover-winapps.sh`, `melhorias/instalar-melhorias.sh`, `otimizar/otimizar-usuario.sh`, and `otimizar/otimizar-bandeja.sh` run strictly inside your home directory and refuse to run as root where applicable.
+- **Administrator steps kept separate:** `winapps/preparar-programas.sh`, `melhorias/preparar-melhorias.sh`, `otimizar/otimizar-sistema.sh`, `otimizar/otimizar-inicio.sh`, and `sistema/instalar-sistema.sh` are isolated and explicit.
 - **`apt` safety guard:** `winapps/preparar-programas.sh` only uses already-configured repositories and aborts if the installation would remove any existing package.
 - **Wine is not a security sandbox:** even with `Z:` removed, a malicious Windows program can still access files in `Downloads`, `Documents`, and `Desktop`. Only run programs you trust.
 - **Checks before launching:** `win11-abrir-programa` detects real file types using magic bytes, asks for confirmation for any program from outside the Wine prefix, and never uses `shell=True`.

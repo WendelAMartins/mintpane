@@ -180,6 +180,8 @@ Os números abaixo foram medidos no notebook de referência (Celeron N3350, 3,6 
 | Painel completo (`xfce4-panel` + itens) | **cerca de 70 MB** | Memória real (PSS) |
 | Área de trabalho (`xfdesktop`) | **24 MB** | Memória real (PSS) |
 | Memória compactada (`zswap` com `lz4`) | **4,2×** em **14 microssegundos** por página de 4 KB | Amostra de **182 páginas** |
+| Ícones de atualização, Bluetooth e impressora sob demanda | **cerca de 100 MB a menos** quando não há aparelho pareado nem impressora | Memória real (PSS) dos três, antes de `otimizar-bandeja.sh` |
+| Tempo para ligar com `otimizar-inicio.sh` | de **58,2 s** para **53,9 s** | Uma inicialização de cada (`systemd-analyze`); varia a cada vez |
 | Preparo inicial do Wine | **cerca de 40 s** (uma única vez) e **1,3 GB** em disco | Primeira criação do prefixo Wine |
 | Restauração (`./restaurar.sh`) | **Volta tudo** | Testado; sobram apenas a posição dos ícones e a configuração da ferramenta de captura |
 
@@ -275,7 +277,18 @@ sudo bash otimizar/otimizar-sistema.sh
 
 # Sem sudo: desativa vídeo AV1 no Firefox quando o processador não decodifica AV1 por hardware
 bash otimizar/otimizar-usuario.sh
+
+# Sem sudo: só abre os ícones de Bluetooth e impressora se houver aparelho pareado ou impressora,
+# e troca o ícone de atualizações por um aviso a cada 12 h (vale no próximo login)
+bash otimizar/otimizar-bandeja.sh
+
+# Com sudo: desliga serviços sem uso e reduz a espera do GRUB para 3 s
+sudo bash otimizar/otimizar-inicio.sh
 ```
+
+O `otimizar-inicio.sh` roda `update-grub`; se ele falhar ou o menu perder alguma opção, o menu anterior volta. Com dois sistemas no computador, você passa a ter 3 segundos para escolher.
+
+Se instalar uma impressora ou um modem depois, rode `sudo bash otimizar/otimizar-inicio.sh --desfazer` e aplique de novo. O ícone da impressora volta sozinho no próximo login.
 
 ### Telas de inicialização e login (opcional)
 
@@ -315,6 +328,12 @@ sudo bash otimizar/otimizar-sistema.sh --desfazer
 
 # Desfaz o ajuste de AV1 no Firefox (feche o Firefox antes)
 bash otimizar/otimizar-usuario.sh --desfazer
+
+# Restaura os ícones da bandeja ao início normal e remove o timer de atualizações
+bash otimizar/otimizar-bandeja.sh --desfazer
+
+# Reativa os serviços desligados e remove a espera de 3 s do GRUB
+sudo bash otimizar/otimizar-inicio.sh --desfazer
 ```
 
 ### Telas do sistema
@@ -328,8 +347,8 @@ sudo bash /var/backups/win11-visual/desfazer-sistema.sh
 
 ## Segurança e privacidade
 
-- **Sem `sudo` escondido:** `./instalar.sh`, `./restaurar.sh`, `winapps/instalar-winapps.sh`, `winapps/remover-winapps.sh`, `melhorias/instalar-melhorias.sh` e `otimizar/otimizar-usuario.sh` rodam apenas dentro da sua pasta pessoal e recusam execução como root quando aplicável.
-- **Passos com administrador separados:** `winapps/preparar-programas.sh`, `melhorias/preparar-melhorias.sh`, `otimizar/otimizar-sistema.sh` e `sistema/instalar-sistema.sh` ficam isolados e claros.
+- **Sem `sudo` escondido:** `./instalar.sh`, `./restaurar.sh`, `winapps/instalar-winapps.sh`, `winapps/remover-winapps.sh`, `melhorias/instalar-melhorias.sh`, `otimizar/otimizar-usuario.sh` e `otimizar/otimizar-bandeja.sh` rodam apenas dentro da sua pasta pessoal e recusam execução como root quando aplicável.
+- **Passos com administrador separados:** `winapps/preparar-programas.sh`, `melhorias/preparar-melhorias.sh`, `otimizar/otimizar-sistema.sh`, `otimizar/otimizar-inicio.sh` e `sistema/instalar-sistema.sh` ficam isolados e claros.
 - **Trava de segurança no `apt`:** `winapps/preparar-programas.sh` usa apenas repositórios já configurados no sistema e interrompe se a instalação fosse remover algum pacote existente.
 - **O Wine não é uma barreira de segurança:** embora a unidade `Z:` seja removida, um programa malicioso do Windows ainda pode ler ou alterar arquivos em `Downloads`, `Documentos` e `Área de Trabalho`. Só execute programas em que você confia.
 - **Verificação antes de abrir:** `win11-abrir-programa` identifica o tipo real do arquivo pelo conteúdo (*magic bytes*), pede confirmação para qualquer programa de fora do ambiente do Wine e não usa `shell=True`.

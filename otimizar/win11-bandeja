@@ -1,0 +1,547 @@
+#!/usr/bin/env python3
+"""Gerencia icones da bandeja sob demanda e verifica atualizacoes sem ficar residente.
+
+Modos:
+  win11-bandeja --login         Espera e inicia Bluetooth/impressora apenas se necessarios.
+  win11-bandeja --atualizacoes  Verifica atualizacoes com mintupdate-cli e notifica.
+"""
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+
+DOIS_DIAS_SEGUNDOS = 2 * 24 * 60 * 60
+UM_DIA_SEGUNDOS = 24 * 60 * 60
+UMA_HORA_SEGUNDOS = 60 * 60
+TIMEOUT_CONSULTA = 5
+TIMEOUT_REFRESH_CACHE = 300
+TIMEOUT_ATUALIZACOES = 180
+TIMEOUT_NOTIFICACAO = 120
+TIMEOUT_NOTIFICACAO_SIMPLES = 30
+CAMINHOS_CACHE_APT = ("/var/lib/apt/lists", "/var/cache/apt/pkgcache.bin")
+
+
+def pasta_runtime() -> str:
+    base = os.environ.get("XDG_RUNTIME_DIR", "").strip()
+    if base and os.path.isdir(base) and not os.path.islink(base):
+        return base
+    fallback = os.path.join(tempfile.gettempdir(), f"win11-bandeja-{os.getuid()}")
+    if os.path.islink(fallback):
+        raise RuntimeError(f"Caminho temporario inseguro (link simbolico): {fallback}")
+    os.makedirs(fallback, mode=0o700, exist_ok=True)
+    return fallback
+
+
+def abrir_trava(modo: str):
+    caminho = os.path.join(pasta_runtime(), f"win11-bandeja-{modo}.lock")
+    flags = os.O_CREAT | os.O_RDWR
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    fd = os.open(caminho, flags, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        return None
+    except Exception:
+        os.close(fd)
+        raise
+    return fd
+
+
+def env_locale_c() -> dict:
+    env = os.environ.copy()
+    env["LC_ALL"] = "C"
+    return env
+
+
+def caminho_ignorar() -> str:
+    return os.path.join(
+        os.path.expanduser("~"), ".local", "share", "win11-bandeja", "ignorar"
+    )
+
+
+def caminho_estado_atualizacoes() -> str:
+    return os.path.join(
+        os.path.expanduser("~"), ".local", "state", "win11-bandeja", "atualizacoes.json"
+    )
+
+
+def caminho_tentativa_cache() -> str:
+    return os.path.join(
+        os.path.expanduser("~"), ".local", "state", "win11-bandeja", "refresh-cache.json"
+    )
+
+
+def carregar_ignorados() -> set:
+    caminho = caminho_ignorar()
+    if not os.path.isfile(caminho) or os.path.islink(caminho):
+        return set()
+    itens = set()
+    try:
+        with open(caminho, "r", encoding="utf-8") as arq:
+            for linha in arq:
+                nome = linha.strip()
+                if not nome or nome.startswith("#"):
+                    continue
+                itens.add(nome)
+                if nome.endswith(".desktop"):
+                    itens.add(nome[:-8])
+                else:
+                    itens.add(f"{nome}.desktop")
+    except OSError:
+        return set()
+    return itens
+
+
+def esta_rodando(executavel: str) -> bool:
+    uid = os.getuid()
+    try:
+        entradas = os.listdir("/proc")
+    except OSError:
+        return False
+    for entrada in entradas:
+        if not entrada.isdigit():
+            continue
+        proc_dir = os.path.join("/proc", entrada)
+        try:
+            if os.stat(proc_dir).st_uid != uid:
+                continue
+            with open(os.path.join(proc_dir, "cmdline"), "rb") as arq:
+                bruto = arq.read()
+        except OSError:
+            continue
+        if not bruto:
+            continue
+        partes = [p.decode("utf-8", errors="ignore") for p in bruto.split(b"\x00") if p]
+        if not partes:
+            continue
+        if os.path.basename(partes[0]) == executavel:
+            return True
+        if len(partes) > 1 and os.path.basename(partes[1]) == executavel:
+            return True
+        if executavel == "system-config-printer-applet" and any(
+            p == "/usr/share/system-config-printer/applet.py" for p in partes
+        ):
+            return True
+    return False
+
+
+def iniciar_solto(comando: str) -> bool:
+    caminho = shutil.which(comando)
+    if not caminho:
+        return False
+    try:
+        subprocess.Popen(
+            [caminho],
+            start_new_session=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+            shell=False,
+        )
+        return True
+    except OSError:
+        return False
+
+
+def tem_bluetooth_pareado() -> bool:
+    """Retorna True se houver aparelho pareado ou se nao for possivel consultar."""
+    try:
+        res = subprocess.run(
+            ["bluetoothctl", "devices", "Paired"],
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT_CONSULTA,
+            check=False,
+            shell=False,
+            env=env_locale_c(),
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+        return True
+    if res.returncode != 0:
+        return True
+    return bool(res.stdout.strip())
+
+
+def tem_impressora() -> bool:
+    """Retorna True se houver impressora configurada ou se nao for possivel consultar."""
+    try:
+        res = subprocess.run(
+            ["lpstat", "-v"],
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT_CONSULTA,
+            check=False,
+            shell=False,
+            env=env_locale_c(),
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+        return True
+    if res.returncode == 0:
+        return any(
+            linha.startswith("device for") for linha in res.stdout.splitlines()
+        )
+    combinado = f"{res.stdout}\n{res.stderr}".lower()
+    if "no destinations" in combinado:
+        return False
+    return True
+
+
+def ler_espera_login() -> float:
+    bruto = os.environ.get("WIN11_BANDEJA_ESPERA", "").strip()
+    if not bruto:
+        return 20.0
+    try:
+        valor = float(bruto)
+    except ValueError:
+        return 20.0
+    return max(0.0, valor)
+
+
+def modo_login() -> int:
+    espera = ler_espera_login()
+    if espera > 0:
+        time.sleep(espera)
+
+    ignorados = carregar_ignorados()
+
+    if "blueman.desktop" not in ignorados:
+        if tem_bluetooth_pareado() and not esta_rodando("blueman-applet"):
+            iniciar_solto("blueman-applet")
+
+    if "print-applet.desktop" not in ignorados:
+        if tem_impressora() and not esta_rodando("system-config-printer-applet"):
+            iniciar_solto("system-config-printer-applet")
+
+    return 0
+
+
+def remover_seguro(caminho: str) -> None:
+    if os.path.islink(caminho):
+        return
+    if os.path.isfile(caminho):
+        try:
+            os.remove(caminho)
+        except OSError:
+            pass
+
+
+def ler_estado(caminho: str):
+    if not os.path.isfile(caminho) or os.path.islink(caminho):
+        return None
+    try:
+        with open(caminho, "r", encoding="utf-8") as arq:
+            dados = json.load(arq)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(dados, dict):
+        return None
+    return dados
+
+
+def gravar_estado_atomico(caminho: str, dados: dict) -> None:
+    pasta = os.path.dirname(caminho)
+    if os.path.islink(pasta) or os.path.islink(caminho):
+        raise RuntimeError(f"Destino e um link simbolico: {caminho}")
+    os.makedirs(pasta, mode=0o700, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".atualizacoes-", suffix=".json", dir=pasta)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as arq:
+            json.dump(dados, arq, ensure_ascii=False, indent=2)
+            arq.flush()
+            os.fsync(arq.fileno())
+        os.chmod(tmp, 0o600)
+        if os.path.islink(caminho):
+            raise RuntimeError(f"Destino e um link simbolico: {caminho}")
+        os.replace(tmp, caminho)
+    except Exception:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def notificar_atualizacoes(quantidade: int):
+    """Exibe notificacao. Retorna (exibido, abrir_mintupdate)."""
+    titulo = "Atualizações disponíveis"
+    if quantidade == 1:
+        corpo = "Há 1 atualização para instalar."
+    else:
+        corpo = f"Há {quantidade} atualizações para instalar."
+
+    cmd_acao = [
+        "notify-send",
+        "--icon=mintupdate",
+        "--action=abrir=Abrir",
+        "--wait",
+        titulo,
+        corpo,
+    ]
+    try:
+        res = subprocess.run(
+            cmd_acao,
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT_NOTIFICACAO,
+            check=False,
+            shell=False,
+        )
+    except FileNotFoundError:
+        return False, False
+    except subprocess.TimeoutExpired:
+        # A notificacao ja foi exibida; apenas expirou o tempo de espera pelo clique.
+        return True, False
+    except OSError:
+        return False, False
+
+    if res.returncode == 0:
+        return True, res.stdout.strip() == "abrir"
+
+    # Se esta versao do notify-send nao aceitar --action/--wait, tenta sem acao.
+    cmd_simples = [
+        "notify-send",
+        "--icon=mintupdate",
+        titulo,
+        corpo,
+    ]
+    try:
+        res_simples = subprocess.run(
+            cmd_simples,
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT_NOTIFICACAO_SIMPLES,
+            check=False,
+            shell=False,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+        return False, False
+
+    return res_simples.returncode == 0, False
+
+
+def mtime_mais_recente_apt():
+    mtimes = []
+    for caminho in CAMINHOS_CACHE_APT:
+        try:
+            mtimes.append(os.stat(caminho).st_mtime)
+        except OSError:
+            continue
+    if not mtimes:
+        return None
+    return max(mtimes)
+
+
+def atualizar_cache_apt_se_preciso() -> None:
+    agora = time.time()
+    mais_recente = mtime_mais_recente_apt()
+    if (
+        mais_recente is not None
+        and mais_recente <= agora
+        and (agora - mais_recente) <= UM_DIA_SEGUNDOS
+    ):
+        return
+
+    tentativa_path = caminho_tentativa_cache()
+    estado_tentativa = ler_estado(tentativa_path)
+    if estado_tentativa is not None:
+        try:
+            ultima = float(estado_tentativa.get("ultima_tentativa"))
+            if ultima <= agora and (agora - ultima) < UMA_HORA_SEGUNDOS:
+                return
+        except (TypeError, ValueError):
+            pass
+
+    try:
+        gravar_estado_atomico(tentativa_path, {"ultima_tentativa": agora})
+    except (OSError, RuntimeError) as exc:
+        print(
+            f"Aviso: nao foi possivel gravar horario da tentativa de cache: {exc}",
+            file=sys.stderr,
+        )
+
+    try:
+        res = subprocess.run(
+            ["sudo", "-n", "/usr/bin/mint-refresh-cache"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=TIMEOUT_REFRESH_CACHE,
+            check=False,
+            shell=False,
+        )
+        if res.returncode != 0:
+            print(
+                f"Aviso: falha ao atualizar lista do APT (codigo {res.returncode}); usando lista atual.",
+                file=sys.stderr,
+            )
+    except FileNotFoundError:
+        print(
+            "Aviso: comando sudo nao encontrado ao atualizar lista do APT; usando lista atual.",
+            file=sys.stderr,
+        )
+    except subprocess.TimeoutExpired:
+        print(
+            "Aviso: tempo esgotado ao atualizar lista do APT; usando lista atual.",
+            file=sys.stderr,
+        )
+    except OSError as exc:
+        print(
+            f"Aviso: falha ao atualizar lista do APT ({exc}); usando lista atual.",
+            file=sys.stderr,
+        )
+
+
+def modo_atualizacoes() -> int:
+    if "mintupdate.desktop" in carregar_ignorados():
+        return 0
+
+    try:
+        os.nice(19)
+    except OSError:
+        pass
+
+    atualizar_cache_apt_se_preciso()
+
+    try:
+        res = subprocess.run(
+            ["mintupdate-cli", "list"],
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT_ATUALIZACOES,
+            check=False,
+            shell=False,
+            env=env_locale_c(),
+        )
+    except FileNotFoundError:
+        print("Erro: mintupdate-cli nao encontrado.", file=sys.stderr)
+        return 1
+    except subprocess.TimeoutExpired:
+        print("Erro: tempo esgotado ao consultar atualizacoes.", file=sys.stderr)
+        return 1
+    except OSError as exc:
+        print(f"Erro ao executar mintupdate-cli: {exc}", file=sys.stderr)
+        return 1
+
+    if res.returncode != 0:
+        detalhe = (res.stderr or res.stdout).strip()
+        if detalhe:
+            print(f"Erro ao consultar atualizacoes: {detalhe}", file=sys.stderr)
+        else:
+            print(
+                f"Erro: mintupdate-cli saiu com codigo {res.returncode}.",
+                file=sys.stderr,
+            )
+        return 1
+
+    linhas_brutas = [linha.strip() for linha in res.stdout.splitlines() if linha.strip()]
+    linhas = [linha for linha in linhas_brutas if len(linha.split()) >= 3]
+    estado_path = caminho_estado_atualizacoes()
+
+    if linhas_brutas and not linhas:
+        print(
+            "Erro: saida inesperada de mintupdate-cli list (nenhuma linha valida).",
+            file=sys.stderr,
+        )
+        return 1
+
+    if not linhas:
+        remover_seguro(estado_path)
+        return 0
+
+    conteudo_hash = "\n".join(sorted(linhas)).encode("utf-8")
+    hash_atual = hashlib.sha256(conteudo_hash).hexdigest()
+    agora = time.time()
+    anterior = ler_estado(estado_path)
+
+    deve_avisar = False
+    if anterior is None:
+        deve_avisar = True
+    else:
+        hash_ant = anterior.get("hash")
+        ultimo = anterior.get("ultimo_aviso")
+        if hash_ant != hash_atual:
+            deve_avisar = True
+        else:
+            try:
+                if agora - float(ultimo) > DOIS_DIAS_SEGUNDOS:
+                    deve_avisar = True
+            except (TypeError, ValueError):
+                deve_avisar = True
+
+    if not deve_avisar:
+        return 0
+
+    exibido, abrir = notificar_atualizacoes(len(linhas))
+    if not exibido:
+        print("Erro: nao foi possivel exibir a notificacao de atualizacoes.", file=sys.stderr)
+        return 1
+
+    try:
+        gravar_estado_atomico(
+            estado_path,
+            {
+                "hash": hash_atual,
+                "ultimo_aviso": agora,
+                "quantidade": len(linhas),
+            },
+        )
+    except (OSError, RuntimeError) as exc:
+        print(f"Erro ao gravar estado: {exc}", file=sys.stderr)
+        return 1
+
+    if abrir:
+        iniciar_solto("mintupdate")
+
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Inicia icones da bandeja sob demanda e verifica atualizacoes."
+    )
+    grupo = parser.add_mutually_exclusive_group(required=True)
+    grupo.add_argument(
+        "--login",
+        action="store_true",
+        help="Espera e inicia Bluetooth/impressora apenas se houver dispositivo.",
+    )
+    grupo.add_argument(
+        "--atualizacoes",
+        action="store_true",
+        help="Verifica atualizacoes com mintupdate-cli e notifica quando necessario.",
+    )
+    args = parser.parse_args()
+
+    modo = "login" if args.login else "atualizacoes"
+    try:
+        fd_trava = abrir_trava(modo)
+    except (OSError, RuntimeError) as exc:
+        print(f"Erro ao criar trava: {exc}", file=sys.stderr)
+        return 1
+    if fd_trava is None:
+        return 0
+
+    try:
+        if args.login:
+            return modo_login()
+        return modo_atualizacoes()
+    finally:
+        try:
+            os.close(fd_trava)
+        except OSError:
+            pass
+
+
+if __name__ == "__main__":
+    sys.exit(main())
