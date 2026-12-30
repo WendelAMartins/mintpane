@@ -11,7 +11,10 @@ firefox_aberto() {
 }
 
 tem_av1_hardware() {
-    if command -v vainfo >/dev/null 2>&1 && vainfo 2>/dev/null | grep -qi 'VAProfileAV1'; then
+    local saida=""
+    # Em variavel: "vainfo | grep -q" com pipefail pode falhar ao acaso (SIGPIPE)
+    command -v vainfo >/dev/null 2>&1 && saida="$(vainfo 2>/dev/null || true)"
+    if grep -qi 'VAProfileAV1' <<< "$saida"; then
         return 0
     fi
     grep -qE 'Intel.*(1[1-9]th Gen|Core\(TM\) Ultra|N[1-3][0-9]{2}\b)|Ryzen [3579] (PRO )?[6-9][0-9]{3}' /proc/cpuinfo

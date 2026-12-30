@@ -148,7 +148,7 @@ Windows program support is optional and lives in `winapps/`.
 
 ### How it works
 
-- `winapps/preparar-programas.sh` (run with `sudo`) installs Wine (`wine`, `wine64`, `wine32:i386`), `icoutils` (to extract icons), `python3-fonttools` (to generate free symbol fonts), `git`, and `gh`.
+- `winapps/preparar-programas.sh` (run with `sudo`) installs Wine (`wine`, `wine64`, `wine32:i386`), `icoutils` (to extract icons), and `python3-fonttools` (to generate free symbol fonts).
 - `winapps/instalar-winapps.sh` (no `sudo`) copies the launcher to `~/.local/share/win11-programas/app`, links `~/.local/bin/win11-abrir-programa`, and associates `.exe`, `.msi`, `.lnk`, and `.bat` while saving previous associations.
 - On first launch of a Windows program, a 64-bit Wine prefix is created in `~/.local/share/win11-programas/prefixo`, using metric-compatible free fonts (`Liberation Sans`, `Liberation Serif`, `Liberation Mono`, or `DejaVu` fallback) and symbol fonts generated locally from free system fonts.
 - Automatic Wine file-type associations (`.txt`, `.html`, `.pdf`, etc.) are disabled so Linux defaults remain intact.
@@ -233,7 +233,7 @@ cd mintpane
 Wine requires administrator privileges and is installed separately with `sudo`:
 
 ```bash
-# Installs Wine, icoutils, python3-fonttools, git, and gh (configured repos only)
+# Installs Wine, icoutils, and python3-fonttools (configured repos only)
 sudo bash winapps/preparar-programas.sh
 
 # Configures the .exe/.msi/.bat/.lnk launcher for your user (no sudo)
@@ -270,8 +270,9 @@ To undo: `python3 melhorias/office.py --desfazer` and `bash melhorias/instalar-m
 ### Optimizations for low memory and weak CPUs (optional)
 
 ```bash
-# Compresses inactive memory pages (zswap + lz4 + zsmalloc) and writes
-# recommended Chrome/Chromium policies (memory saver, no background mode)
+# Compresses inactive memory pages (zswap + lz4 + zsmalloc), caps journald
+# logs, and writes recommended Chrome/Chromium/Brave/Edge policies (memory
+# saver, no background mode)
 sudo bash otimizar/otimizar-sistema.sh
 
 # No sudo: disables AV1 video in Firefox when the CPU lacks hardware AV1 decoding
@@ -311,7 +312,7 @@ Removes the launcher and shortcut and restores previous file associations (no `s
 ### Optimizations (`otimizar`)
 
 ```bash
-# Undoes zswap, vm.page-cluster, and Chrome/Chromium policies
+# Undoes zswap, vm.page-cluster, journald limit, and Chrome/Chromium/Brave/Edge policies
 sudo bash otimizar/otimizar-sistema.sh --desfazer
 
 # Undoes the Firefox AV1 setting (close Firefox first)

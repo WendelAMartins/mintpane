@@ -1,14 +1,27 @@
 #!/usr/bin/env python3
 """Captura de tela como no Windows: salva em Imagens/Capturas de tela E deixa pronta para Ctrl+V.
-Uso: win11-captura [regiao|janela|tela]. O processo so vive enquanto a imagem estiver na area
-de transferencia (no X11 quem copiou precisa continuar aberto) e sai quando algo novo e copiado."""
+Uso: win11-captura [regiao|janela|tela]. Se xclip existir, entrega o PNG e sai na hora; senao
+(ou se ele falhar), fica aberto so enquanto a imagem estiver na area de transferencia (X11)."""
 import datetime, os, shutil, subprocess, sys
 import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk, Gdk, GdkPixbuf, GLib
 
+
+def notificar(titulo, corpo, icone=None):
+    cmd = ["notify-send"]
+    if icone:
+        cmd += ["-i", icone]
+    cmd += [titulo, corpo]
+    try:
+        subprocess.run(cmd, stderr=subprocess.DEVNULL, timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 if not shutil.which("xfce4-screenshooter"):
     sys.stderr.write("Erro: xfce4-screenshooter não encontrado.\n")
+    notificar("Captura de tela indisponível", "xfce4-screenshooter não encontrado.")
     sys.exit(1)
 
 modo = {"regiao": "-r", "janela": "-w", "tela": "-f"}.get((sys.argv[1:] or ["regiao"])[0], "-r")
@@ -24,6 +37,27 @@ while os.path.exists(arq):
 subprocess.run(["xfce4-screenshooter", modo, "-s", arq], stderr=subprocess.DEVNULL)
 if not os.path.exists(arq):
     sys.exit(0)  # a pessoa cancelou com Esc
+
+
+def avisar_captura():
+    notificar("Captura de tela copiada e salva",
+              "Cole com Ctrl+V ou abra Imagens > Capturas de tela.", icone=arq)
+
+
+xclip = shutil.which("xclip")
+if xclip:
+    try:
+        with open(arq, "rb") as f:
+            res = subprocess.run(
+                [xclip, "-selection", "clipboard", "-t", "image/png", "-i"],
+                stdin=f, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5
+            )
+        if res.returncode == 0:
+            avisar_captura()
+            sys.exit(0)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
 clip = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
 clip.set_image(GdkPixbuf.Pixbuf.new_from_file(arq))
 Gdk.flush()
@@ -38,9 +72,5 @@ def dono_mudou(_c, ev):
 
 
 clip.connect("owner-change", dono_mudou)
-try:
-    subprocess.run(["notify-send", "-i", arq, "Captura de tela copiada e salva",
-                    "Cole com Ctrl+V ou abra Imagens > Capturas de tela."], stderr=subprocess.DEVNULL, timeout=3)
-except (OSError, subprocess.SubprocessError):
-    pass
+avisar_captura()
 Gtk.main()

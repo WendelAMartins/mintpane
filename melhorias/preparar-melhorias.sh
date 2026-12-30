@@ -15,6 +15,7 @@ PACOTES=(
     xfce4-clipman-plugin
     fonts-crosextra-carlito
     fonts-crosextra-caladea
+    xclip
 )
 
 echo "Verificando instalacao dos pacotes (simulacao)..."

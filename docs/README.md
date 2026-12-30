@@ -19,7 +19,7 @@ Scripts para instalar e executar programas `.exe`, `.msi`, `.bat` e `.lnk` via W
 
 | Arquivo | Função |
 | --- | --- |
-| `winapps/preparar-programas.sh` | Executa com `sudo`. Adiciona arquitetura `i386` e instala `wine`, `wine64`, `wine32:i386`, `icoutils`, `python3-fonttools`, `git` e `gh` apenas de repositórios já configurados. Aborta se o `apt` tentar remover pacotes. |
+| `winapps/preparar-programas.sh` | Executa com `sudo`. Adiciona arquitetura `i386` e instala `wine`, `wine64`, `wine32:i386`, `icoutils` e `python3-fonttools` apenas de repositórios já configurados. Aborta se o `apt` tentar remover pacotes. |
 | `winapps/instalar-winapps.sh` | Executa sem `sudo`. Copia os scripts para `~/.local/share/win11-programas/app`, cria o link `~/.local/bin/win11-abrir-programa` e associa `.exe`, `.msi`, `.lnk` e `.bat` salvando as associações anteriores. |
 | `winapps/win11-abrir-programa` | Script Python/GTK que identifica o tipo real do arquivo (*magic bytes*), bloqueia drivers/antivírus/16 bits/ARM, pede confirmação para instaladores e arquivos em `Downloads`, prepara o prefixo na primeira vez e abre no Wine. |
 | `winapps/preparar-prefixo.sh` | Cria o prefixo Wine 64 bits em `~/.local/share/win11-programas/prefixo`, remove `Z:`, mantém ligadas apenas `Downloads`, `Documentos` e `Área de Trabalho`, ajusta DPI/tema/fontes livres e desativa associações automáticas de arquivo do Wine. |
@@ -36,7 +36,7 @@ Scripts reversíveis voltados a computadores com pouca RAM e CPU fraca.
 
 | Arquivo | Execução | O que faz | Como desfazer |
 | --- | --- | --- | --- |
-| `otimizar/otimizar-sistema.sh` | `sudo bash otimizar/otimizar-sistema.sh` | Ativa `zswap` com `lz4` e `zsmalloc` (`max_pool_percent=20`, `vm.page-cluster=0`) quando há swap em disco e suporte a `zswap`; grava políticas **recomendadas** para Chrome/Chromium (`HighEfficiencyModeEnabled: true`, `BackgroundModeEnabled: false`). | `sudo bash otimizar/otimizar-sistema.sh --desfazer` |
+| `otimizar/otimizar-sistema.sh` | `sudo bash otimizar/otimizar-sistema.sh` | Ativa `zswap` com `lz4` e `zsmalloc` (`max_pool_percent=20`, `vm.page-cluster=0`) quando há swap em disco e suporte a `zswap`; grava políticas **recomendadas** para Chrome/Chromium/Brave/Edge (`HighEfficiencyModeEnabled: true`, `BackgroundModeEnabled: false`); limita o `journald` (`SystemMaxUse=200M`, `RuntimeMaxUse=32M`). | `sudo bash otimizar/otimizar-sistema.sh --desfazer` |
 | `otimizar/otimizar-usuario.sh` | `bash otimizar/otimizar-usuario.sh` | Sem `sudo`. Desativa vídeo AV1 no Firefox (`media.av1.enabled = false`) via bloco marcado em `user.js` quando o processador não tem decodificação AV1 por hardware. | `bash otimizar/otimizar-usuario.sh --desfazer` *(com Firefox fechado)* |
 
 ## Outros módulos opcionais

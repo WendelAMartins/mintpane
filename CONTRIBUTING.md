@@ -20,6 +20,8 @@ Todo *pull request* roda o workflow `.github/workflows/conferir.yml`, que verifi
 - `bash -n` em todos os arquivos `.sh`
 - `py_compile` em todos os arquivos `.py` e nos scripts Python sem extensão (identificados pelo *shebang*)
 
+Para rodar os testes unitários: `python3 -m unittest -v testes/teste_unitario.py`.
+
 Ao contribuir, você concorda em licenciar sua parte sob a licença MIT (ou GPL-3.0 dentro de `tema/`).
 
 ## Falhas de segurança

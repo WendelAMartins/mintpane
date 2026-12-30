@@ -85,7 +85,7 @@ fi
 # Oculta apenas pastas padrao nao usadas na pasta pessoal (Ctrl+H mostra); nada e movido nem apagado
 for tipo_xdg in TEMPLATES PUBLICSHARE; do
     pasta_xdg="$(xdg-user-dir "$tipo_xdg" 2>/dev/null || true)"
-    if [[ -n "$pasta_xdg" && "$pasta_xdg" != "$HOME" && "$pasta_xdg" == "$HOME/"* ]]; then
+    if [[ -n "$pasta_xdg" && "$(dirname "$pasta_xdg")" == "$HOME" ]]; then
         n="$(basename "$pasta_xdg")"
         grep -qxF "$n" "$HOME/.hidden" 2>/dev/null || printf '%s\n' "$n" >> "$HOME/.hidden"
     fi

@@ -8,6 +8,7 @@ _START_TIME = time.monotonic()
 from collections import OrderedDict
 import ctypes
 import fcntl
+import gc
 import os
 import signal
 import sys
@@ -274,6 +275,7 @@ ICON_CACHE_MAX = 300
 SEARCH_DEBOUNCE_MS = 40
 FOCUS_CLOSE_DEBOUNCE_S = 0.350
 REFRESH_DELAY_MS = 1500
+TRIM_DELAY_MS = 2000
 WIN_POLL_INTERVAL_MS = 12
 WIN_POLL_TIMEOUT_S = 5.0
 WARMUP_PIN_BATCH = 4
@@ -741,6 +743,7 @@ def _create_start_menu_window(key_checker: _X11KeyChecker | None = None):
             self._search_timeout_id = 0
             self._suppress_search_change = False
             self._refresh_timeout_id = 0
+            self._trim_timeout_id = 0
             self._refresh_idle_id = 0
             self._refresh_parts: list = []
             self._popup_geracao = 0
@@ -1118,6 +1121,7 @@ def _create_start_menu_window(key_checker: _X11KeyChecker | None = None):
 
         def _open_window(self) -> None:
             self._cancel_refresh_timer()
+            self._cancel_trim_timer()
             self._cancel_search_timeout()
             if self._focus_check_id:
                 GLib.source_remove(self._focus_check_id)
@@ -1183,6 +1187,30 @@ def _create_start_menu_window(key_checker: _X11KeyChecker | None = None):
             if self._refresh_idle_id:
                 GLib.source_remove(self._refresh_idle_id)
                 self._refresh_idle_id = 0
+
+        def _schedule_trim(self) -> None:
+            self._cancel_trim_timer()
+            if not RESIDENT_MODE or BENCH_MODE or BENCH_RESIDENT_MODE or self._terminating:
+                return
+            self._trim_timeout_id = GLib.timeout_add(
+                TRIM_DELAY_MS, self._on_trim_timeout
+            )
+
+        def _cancel_trim_timer(self) -> None:
+            if self._trim_timeout_id:
+                GLib.source_remove(self._trim_timeout_id)
+                self._trim_timeout_id = 0
+
+        def _on_trim_timeout(self) -> bool:
+            self._trim_timeout_id = 0
+            if self.get_visible() or self._terminating:
+                return False
+            gc.collect()
+            try:
+                ctypes.CDLL("libc.so.6").malloc_trim(0)
+            except (OSError, AttributeError):
+                pass
+            return False
 
         def _on_refresh_timeout(self) -> bool:
             self._refresh_timeout_id = 0
@@ -1262,6 +1290,7 @@ def _create_start_menu_window(key_checker: _X11KeyChecker | None = None):
 
         def cancel_timers(self) -> None:
             self._cancel_refresh_timer()
+            self._cancel_trim_timer()
             self._cancel_search_timeout()
             if self._focus_check_id:
                 GLib.source_remove(self._focus_check_id)
@@ -2106,6 +2135,7 @@ def _create_start_menu_window(key_checker: _X11KeyChecker | None = None):
             self.hide()
             self._closing = False
             self._schedule_refresh()
+            self._schedule_trim()
 
         def _on_first_draw(self, *_args) -> bool:
             if self._first_draw_done:

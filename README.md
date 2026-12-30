@@ -146,7 +146,7 @@ O suporte a programas do Windows é opcional e fica em `winapps/`.
 
 ### Como funciona
 
-- O instalador `winapps/preparar-programas.sh` (executado com `sudo`) instala o Wine (`wine`, `wine64`, `wine32:i386`), `icoutils` (para extrair ícones), `python3-fonttools` (para gerar fontes de símbolos livres), `git` e `gh`.
+- O instalador `winapps/preparar-programas.sh` (executado com `sudo`) instala o Wine (`wine`, `wine64`, `wine32:i386`), `icoutils` (para extrair ícones) e `python3-fonttools` (para gerar fontes de símbolos livres).
 - O `winapps/instalar-winapps.sh` (sem `sudo`) copia o abridor para `~/.local/share/win11-programas/app`, cria o atalho `~/.local/bin/win11-abrir-programa` e associa `.exe`, `.msi`, `.lnk` e `.bat` guardando as associações anteriores.
 - Na primeira abertura de um programa Windows, é criado um prefixo Wine de 64 bits em `~/.local/share/win11-programas/prefixo`, com fontes livres de métricas próximas (`Liberation Sans`, `Liberation Serif`, `Liberation Mono` ou `DejaVu` como reserva) e fontes de símbolos geradas localmente a partir de fontes livres instaladas no sistema.
 - As associações automáticas de extensões do Wine (`.txt`, `.html`, `.pdf` etc.) ficam desligadas para não bagunçar os aplicativos do Linux.
@@ -231,7 +231,7 @@ cd mintpane
 O Wine precisa de permissão de administrador (executado separado, com `sudo`):
 
 ```bash
-# Instala Wine, icoutils, python3-fonttools, git e gh (só repositórios já configurados)
+# Instala Wine, icoutils e python3-fonttools (só repositórios já configurados)
 sudo bash winapps/preparar-programas.sh
 
 # Configura o abridor de .exe/.msi/.bat/.lnk para o seu usuário (sem sudo)
@@ -268,8 +268,9 @@ Para desfazer: `python3 melhorias/office.py --desfazer` e `bash melhorias/instal
 ### Otimizações para pouca memória e CPU fraca (opcional)
 
 ```bash
-# Comprime páginas inativas na memória (zswap + lz4 + zsmalloc) e aplica
-# políticas recomendadas no Chrome/Chromium (economia de memória e sem rodar em segundo plano)
+# Comprime páginas inativas na memória (zswap + lz4 + zsmalloc), limita os
+# registros do journald e aplica políticas recomendadas no Chrome/Chromium/Brave/Edge
+# (economia de memória e sem rodar em segundo plano)
 sudo bash otimizar/otimizar-sistema.sh
 
 # Sem sudo: desativa vídeo AV1 no Firefox quando o processador não decodifica AV1 por hardware
@@ -309,7 +310,7 @@ Remove o abridor, o atalho e restaura as associações de arquivo anteriores (se
 ### Otimizações (`otimizar`)
 
 ```bash
-# Desfaz zswap, vm.page-cluster e políticas do Chrome/Chromium
+# Desfaz zswap, vm.page-cluster, limite do journald e políticas do Chrome/Chromium/Brave/Edge
 sudo bash otimizar/otimizar-sistema.sh --desfazer
 
 # Desfaz o ajuste de AV1 no Firefox (feche o Firefox antes)
